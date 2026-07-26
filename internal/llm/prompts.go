@@ -432,6 +432,7 @@ func cardWritingRules() string {
 		"- For MVU JSON Patch, replace must preserve the declared type; delta is valid only for numbers; insert is valid only for arrays or explicitly extensible objects; remove should be used only for optional data.",
 		"- Every JSON Patch object uses the property named op (never operation), plus path and value where applicable.",
 		"- JSON Patch paths are relative to the stat_data root: use /character/affection, never /stat_data/character/affection and never /initvar/stat_data/character/affection.",
+		"- The JSON Patch array must be wrapped in <JSONPatch>...</JSONPatch>, nested inside <UpdateVariable>...</UpdateVariable>; a bare array directly inside UpdateVariable is invalid.",
 		"- Use JSON Pointer paths with leading slash and proper ~0/~1 escaping. Never create a path not declared by the initial tree unless the schema explicitly allows it.",
 		"- stat_data contains stored values. display_data may contain human-readable diffs such as 1->2 (Json_patch); never write those display strings back into stat_data.",
 		"- Update only for events that actually occurred in the latest reply. Do not repeat an update for an event already accounted for, and keep numeric values within their declared bounds.",

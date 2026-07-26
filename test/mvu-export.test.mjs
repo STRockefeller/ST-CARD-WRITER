@@ -36,5 +36,10 @@ assert.match(source, /operation\\1\\s\*:/);
 assert.match(source, /replace\(\/\\\/stat_data\\\/\/g, '\/'\)/);
 assert.match(source, /The patch root is stat_data itself/);
 assert.match(source, /Every patch object must use the key "op"/);
+assert.match(source, /function hasCanonicalMvuProtocol/);
+assert.match(source, /<JSONPatch>\\s\*\\\[/);
+assert.match(source, /變數更新規則\|Variable Update Rules/);
+assert.match(source, /Never output a bare array directly under <UpdateVariable>/);
+assert.doesNotMatch(source, /content\.includes\('<JSONPatch>'\)/);
 
 console.log('MVU export compatibility test passed');

@@ -883,7 +883,7 @@ function MvuEditor({
     nextRules.enabled = nextEnabled;
     nextRules.constant = true;
     nextRules.position = 'after_char';
-    if (!nextRules.content.includes('<JSONPatch>')) nextRules.content = buildMvuUpdatePrompt(nextRules.content);
+    if (!hasCanonicalMvuProtocol(nextRules.content)) nextRules.content = buildMvuUpdatePrompt(nextRules.content);
     nextRules.content = syncMvuTypeContract(nextRules.content, nextInitial.content);
     nextRules.extensions = {
       ...(nextRules.extensions ?? {}),
@@ -1090,7 +1090,7 @@ function createMvuEntry(book: CharacterBook, kind: 'initial' | 'rules'): Loreboo
 }
 
 function buildMvuUpdatePrompt(existingRules: string) {
-  const preservedRules = existingRules.split('<UpdateVariable>')[0].trim();
+  const preservedRules = extractMvuPolicyText(existingRules);
   const policies = preservedRules || 'Update only variables affected by events that actually occurred. Keep value types stable and do not invent undeclared paths.';
   return [
     '<status_current_variable>',
@@ -1106,6 +1106,7 @@ function buildMvuUpdatePrompt(existingRules: string) {
     'Never write display_data strings such as "1->2 (Json_patch)" back into stat_data. Never create an undeclared path.',
     'The patch root is stat_data itself. Use paths such as /角色/好感度; never prefix a path with /stat_data.',
     'Every patch object must use the key "op", never "operation". Output an empty array when nothing changed.',
+    'The JSON array must be inside <JSONPatch>, and <JSONPatch> must be inside <UpdateVariable>. Never output a bare array directly under <UpdateVariable>.',
     '<UpdateVariable>',
     '<Analysis>Briefly identify only the variables that changed and why.</Analysis>',
     '<JSONPatch>',
@@ -1115,6 +1116,25 @@ function buildMvuUpdatePrompt(existingRules: string) {
     '</JSONPatch>',
     '</UpdateVariable>',
   ].join('\n');
+}
+
+function hasCanonicalMvuProtocol(content: string) {
+  return /<UpdateVariable>\s*<Analysis>[\s\S]*?<\/Analysis>\s*<JSONPatch>\s*\[[\s\S]*?\]\s*<\/JSONPatch>\s*<\/UpdateVariable>/i.test(content);
+}
+
+function extractMvuPolicyText(content: string) {
+  const withoutContract = content.replace(
+    new RegExp(`${MVU_TYPE_CONTRACT_START}[\\s\\S]*?${MVU_TYPE_CONTRACT_END}\\n*`, 'g'),
+    '',
+  );
+  const localizedPolicyHeading = withoutContract.match(/(?:^|\n)(#{1,6}\s*(?:變數更新規則|Variable Update Rules)[^\n]*\n)/i);
+  if (localizedPolicyHeading?.index !== undefined) {
+    return withoutContract.slice(localizedPolicyHeading.index + localizedPolicyHeading[0].indexOf('#')).trim();
+  }
+  return withoutContract
+    .replace(/<status_current_variable>[\s\S]*?<\/status_current_variable>\s*/gi, '')
+    .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>\s*/gi, '')
+    .trim();
 }
 
 const MVU_TYPE_CONTRACT_START = '<!-- ST_CARD_WRITER_MVU_TYPES_START -->';
@@ -1207,7 +1227,7 @@ function prepareMvuCardForExport(card: CharacterCardV2) {
   rules.constant = true;
   rules.position = 'after_char';
   rules.content = sanitizeMvuUpdateRules(rules.content);
-  if (!rules.content.includes('<JSONPatch>')) rules.content = buildMvuUpdatePrompt(rules.content);
+  if (!hasCanonicalMvuProtocol(rules.content)) rules.content = buildMvuUpdatePrompt(rules.content);
   rules.content = syncMvuTypeContract(rules.content, initial.content);
   rules.extensions = {
     ...(rules.extensions ?? {}),
@@ -2142,7 +2162,10 @@ type ResponsePart = { kind: 'text' | 'code'; content: string; lang?: string };
 
 function splitCodeBlocks(text: string): ResponsePart[] {
   const parts: ResponsePart[] = [];
-  const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+  // A fence only opens or closes when it is on its own line. JSON string
+  // values can legitimately contain Markdown snippets such as `\n```\n`;
+  // treating any three backticks as the closing fence truncates that JSON.
+  const regex = /^[ \t]*```([a-zA-Z0-9_-]*)[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*(?:\r?\n|$)/gm;
   let cursor = 0;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
@@ -2309,7 +2332,7 @@ function applyGeneratedMvuPatch(project: CardProject, payload: any) {
   }
   if (typeof updateRules === 'string') rules.content = buildMvuUpdatePrompt(sanitizeMvuUpdateRules(updateRules));
   rules.content = sanitizeMvuUpdateRules(rules.content);
-  if (!rules.content.includes('<JSONPatch>')) rules.content = buildMvuUpdatePrompt(rules.content);
+  if (!hasCanonicalMvuProtocol(rules.content)) rules.content = buildMvuUpdatePrompt(rules.content);
   rules.content = syncMvuTypeContract(rules.content, initial.content);
   rules.comment = MVU_RULES_COMMENT;
   rules.enabled = active;

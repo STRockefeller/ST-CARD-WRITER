@@ -92,6 +92,7 @@ func TestGenerateMVUPromptHasStrictSchemaAndCompleteContext(t *testing.T) {
 		"Never emit schema descriptors",
 		"property named op (never operation)",
 		"never /stat_data/character/affection",
+		"bare array directly inside UpdateVariable is invalid",
 		"The sealed archive contains the missing report.",
 		`trust`,
 		"Do not output or modify ordinary lorebook entries",
