@@ -851,7 +851,7 @@ function MvuEditor({
   const initialEntry = project.lorebook.entries[initialIndex];
   const rulesEntry = project.lorebook.entries[rulesIndex];
   const enabled = Boolean(initialEntry && ((initialEntry.extensions as any)?.st_card_writer?.active ?? rulesEntry?.enabled ?? initialEntry.enabled));
-  const parsed = parseMvuVariables(initialEntry?.content ?? '{}');
+  const parsed = parseMvuVariablesForMigration(initialEntry?.content ?? '{}');
   const variables = parsed.value ? flattenMvuVariables(parsed.value) : [];
 
   const updateEntry = (index: number, updater: (entry: LorebookEntry) => void) =>
@@ -977,6 +977,7 @@ function MvuEditor({
               <button onClick={() => parsed.value && writeVariables(parsed.value)} disabled={!parsed.value}>{t('formatJson')}</button>
             </div>
             <p className="hint">{t('initialVariablesHint')}</p>
+            {parsed.migrated && <p className="validation-error">{t('mvuMigrationDetected')}</p>}
             <textarea className={parsed.error ? 'json-editor invalid' : 'json-editor'} rows={16} value={initialEntry.content} spellCheck={false} onChange={(event) => {
               const content = event.target.value;
               updateDraft((draft) => {
@@ -1103,7 +1104,8 @@ function buildMvuUpdatePrompt(existingRules: string) {
     'Use a valid JSON Patch array. Supported operations are replace, delta, insert, and remove.',
     'The initial-variable type contract is authoritative. replace must keep the declared type; delta is allowed only for numbers; insert is allowed only for arrays or extensible objects.',
     'Never write display_data strings such as "1->2 (Json_patch)" back into stat_data. Never create an undeclared path.',
-    'Use JSON Pointer paths beginning with /. Output an empty array when nothing changed.',
+    'The patch root is stat_data itself. Use paths such as /角色/好感度; never prefix a path with /stat_data.',
+    'Every patch object must use the key "op", never "operation". Output an empty array when nothing changed.',
     '<UpdateVariable>',
     '<Analysis>Briefly identify only the variables that changed and why.</Analysis>',
     '<JSONPatch>',
@@ -1119,7 +1121,7 @@ const MVU_TYPE_CONTRACT_START = '<!-- ST_CARD_WRITER_MVU_TYPES_START -->';
 const MVU_TYPE_CONTRACT_END = '<!-- ST_CARD_WRITER_MVU_TYPES_END -->';
 
 function syncMvuTypeContract(prompt: string, initialContent: string) {
-  const parsed = parseMvuVariables(initialContent);
+  const parsed = parseMvuVariablesForMigration(initialContent);
   if (!parsed.value) return prompt;
   const rows = flattenMvuVariables(parsed.value);
   const contract = [
@@ -1184,6 +1186,8 @@ function prepareMvuCardForExport(card: CharacterCardV2) {
   if (!initial) return;
   let rules = book.entries.find(isMvuRulesEntry);
   const active = Boolean((initial.extensions as any)?.st_card_writer?.active ?? rules?.enabled ?? initial.enabled);
+  const parsedInitial = parseMvuVariablesForMigration(initial.content);
+  if (parsedInitial.value) initial.content = JSON.stringify(parsedInitial.value, null, 2);
   initial.comment = MVU_INITIAL_COMMENT;
   initial.enabled = false;
   initial.constant = true;
@@ -1202,6 +1206,7 @@ function prepareMvuCardForExport(card: CharacterCardV2) {
   rules.enabled = active;
   rules.constant = true;
   rules.position = 'after_char';
+  rules.content = sanitizeMvuUpdateRules(rules.content);
   if (!rules.content.includes('<JSONPatch>')) rules.content = buildMvuUpdatePrompt(rules.content);
   rules.content = syncMvuTypeContract(rules.content, initial.content);
   rules.extensions = {
@@ -1214,14 +1219,43 @@ function prepareMvuCardForExport(card: CharacterCardV2) {
   setBundledMvuRuntimeOnData(card.data, active);
 }
 
-function parseMvuVariables(content: string): { value?: Record<string, unknown>; error?: string } {
+function parseMvuVariablesForMigration(content: string): { value?: Record<string, unknown>; error?: string; migrated?: boolean } {
   try {
-    const value = JSON.parse(content);
-    if (!value || Array.isArray(value) || typeof value !== 'object') return { error: 'Initial variables must be a JSON object.' };
-    return { value };
+    const raw = JSON.parse(content);
+    if (!raw || Array.isArray(raw) || typeof raw !== 'object') return { error: 'Initial variables must be a JSON object.' };
+    const normalized = normalizeMvuInitialValue(raw) as Record<string, unknown>;
+    return { value: normalized, migrated: JSON.stringify(raw) !== JSON.stringify(normalized) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Invalid JSON.' };
   }
+}
+
+function normalizeMvuInitialValue(input: unknown): unknown {
+  let value = input;
+  if (value && !Array.isArray(value) && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    if (object.initvar && typeof object.initvar === 'object' && !Array.isArray(object.initvar)) value = object.initvar;
+  }
+  if (value && !Array.isArray(value) && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    if (object.stat_data && typeof object.stat_data === 'object' && !Array.isArray(object.stat_data)) value = object.stat_data;
+  }
+  const visit = (current: unknown): unknown => {
+    if (Array.isArray(current)) return current.map(visit);
+    if (!current || typeof current !== 'object') return current;
+    const object = current as Record<string, unknown>;
+    if (typeof object.type === 'string' && Object.prototype.hasOwnProperty.call(object, 'value')) {
+      return visit(object.value);
+    }
+    return Object.fromEntries(Object.entries(object).map(([key, child]) => [key, visit(child)]));
+  };
+  return visit(value);
+}
+
+function sanitizeMvuUpdateRules(content: string) {
+  return content
+    .replace(/(["'])operation\1\s*:/gi, '"op":')
+    .replace(/\/stat_data\//g, '/');
 }
 
 function flattenMvuVariables(value: Record<string, unknown>) {
@@ -2248,7 +2282,7 @@ function applyGeneratedMvuPatch(project: CardProject, payload: any) {
   }
   if (initialValue !== undefined) {
     const content = typeof initialValue === 'string' ? initialValue : JSON.stringify(initialValue, null, 2);
-    const parsed = parseMvuVariables(content);
+    const parsed = parseMvuVariablesForMigration(content);
     if (!parsed.value) throw new Error(`Invalid MVU initial_variables: ${parsed.error}`);
     initial.content = JSON.stringify(parsed.value, null, 2);
   }
@@ -2273,7 +2307,8 @@ function applyGeneratedMvuPatch(project: CardProject, payload: any) {
     rules = createMvuEntry(project.lorebook, 'rules');
     project.lorebook.entries.push(rules);
   }
-  if (typeof updateRules === 'string') rules.content = updateRules;
+  if (typeof updateRules === 'string') rules.content = buildMvuUpdatePrompt(sanitizeMvuUpdateRules(updateRules));
+  rules.content = sanitizeMvuUpdateRules(rules.content);
   if (!rules.content.includes('<JSONPatch>')) rules.content = buildMvuUpdatePrompt(rules.content);
   rules.content = syncMvuTypeContract(rules.content, initial.content);
   rules.comment = MVU_RULES_COMMENT;

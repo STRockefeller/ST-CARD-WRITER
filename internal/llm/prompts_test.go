@@ -88,7 +88,10 @@ func TestGenerateMVUPromptHasStrictSchemaAndCompleteContext(t *testing.T) {
 	for _, required := range []string{
 		"direct MVU generation or adjustment",
 		`{"mvu":{"initial_variables":{...},"update_rules":"..."}}`,
-		"complete <status_current_variable>",
+		"Never wrap it in initvar or stat_data",
+		"Never emit schema descriptors",
+		"property named op (never operation)",
+		"never /stat_data/character/affection",
 		"The sealed archive contains the missing report.",
 		`trust`,
 		"Do not output or modify ordinary lorebook entries",
@@ -96,5 +99,8 @@ func TestGenerateMVUPromptHasStrictSchemaAndCompleteContext(t *testing.T) {
 		if !strings.Contains(prompt, required) {
 			t.Fatalf("generate_mvu prompt is missing %q", required)
 		}
+	}
+	if strings.Contains(prompt, "update_rules must contain the human policy plus the complete") {
+		t.Fatal("generate_mvu prompt still asks the model to generate protocol boilerplate")
 	}
 }

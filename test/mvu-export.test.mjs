@@ -27,5 +27,14 @@ for (const template of ['generate_card', 'generate_lorebook', 'generate_mvu']) {
   assert.match(source, new RegExp(`runTask\\('${template}', buildGuidedTaskPrompt\\('${template}', props\\.input\\)\\)`));
 }
 assert.match(source, /使用者補充的生成方向/);
+assert.match(source, /normalizeMvuInitialValue/);
+assert.match(source, /object\.initvar/);
+assert.match(source, /object\.stat_data/);
+assert.match(source, /Object\.prototype\.hasOwnProperty\.call\(object, 'value'\)/);
+assert.match(source, /sanitizeMvuUpdateRules/);
+assert.match(source, /operation\\1\\s\*:/);
+assert.match(source, /replace\(\/\\\/stat_data\\\/\/g, '\/'\)/);
+assert.match(source, /The patch root is stat_data itself/);
+assert.match(source, /Every patch object must use the key "op"/);
 
 console.log('MVU export compatibility test passed');
