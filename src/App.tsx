@@ -835,6 +835,9 @@ const MVU_RULES_COMMENT = '[mvu_update] Variable Update Rules';
 const MVU_RUNTIME_ID = '9d6f8c0a-5e21-4ab7-9f12-6c734ddf3e81';
 const MVU_LEGACY_RUNTIME_ID = 'st-card-writer-mvu-runtime';
 const MVU_RUNTIME_IMPORT = "import 'https://testingcf.jsdelivr.net/gh/MagicalAstrogy/MagVarUpdate@master/artifact/bundle.js';";
+const MVU_HIDE_DISPLAY_REGEX_ID = 'c12f8d61-1a7e-4ec4-8a2e-f84dd6700ba3';
+const MVU_HIDE_PROMPT_REGEX_ID = '93c4013b-154f-48c7-85c1-b2572e6b1a3b';
+const MVU_HIDE_UPDATE_REGEX = '/<UpdateVariable>[\\s\\S]*?<\\/UpdateVariable>/gmi';
 
 function MvuEditor({
   project,
@@ -1175,7 +1178,10 @@ function setBundledMvuRuntimeOnData(data: CharacterCardV2['data'], enabled: bool
   const tavernHelper = ((extensions as any).tavern_helper ??= {});
   const scripts = Array.isArray(tavernHelper.scripts) ? tavernHelper.scripts : (tavernHelper.scripts = []);
   let runtime = scripts.find((script: any) => script?.id === MVU_RUNTIME_ID || script?.id === MVU_LEGACY_RUNTIME_ID);
-  if (!runtime && scripts.some((script: any) => typeof script?.content === 'string' && script.content.includes('MagicalAstrogy/MagVarUpdate'))) return;
+  if (!runtime && scripts.some((script: any) => typeof script?.content === 'string' && script.content.includes('MagicalAstrogy/MagVarUpdate'))) {
+    setBundledMvuRegexOnData(data, enabled);
+    return;
+  }
   if (!runtime) {
     runtime = {
       type: 'script',
@@ -1196,6 +1202,44 @@ function setBundledMvuRuntimeOnData(data: CharacterCardV2['data'], enabled: bool
     runtime.content = MVU_RUNTIME_IMPORT;
     runtime.button = { ...(runtime.button ?? {}), enabled: true, buttons: Array.isArray(runtime.button?.buttons) ? runtime.button.buttons : [] };
     runtime.export_with = { data: true, button: true };
+  }
+  setBundledMvuRegexOnData(data, enabled);
+}
+
+function setBundledMvuRegexOnData(data: CharacterCardV2['data'], enabled: boolean) {
+  const extensions = (data.extensions ??= {});
+  const regexScripts = Array.isArray((extensions as any).regex_scripts)
+    ? (extensions as any).regex_scripts
+    : ((extensions as any).regex_scripts = []);
+  const definitions = [
+    { id: MVU_HIDE_DISPLAY_REGEX_ID, scriptName: 'MVU · Hide updates from display', markdownOnly: true, promptOnly: false, runOnEdit: true },
+    { id: MVU_HIDE_PROMPT_REGEX_ID, scriptName: 'MVU · Hide updates from prompt', markdownOnly: false, promptOnly: true, runOnEdit: false },
+  ];
+  for (const definition of definitions) {
+    const equivalent = regexScripts.some((script: any) =>
+      script?.id !== definition.id
+      && script?.findRegex === MVU_HIDE_UPDATE_REGEX
+      && script?.replaceString === ''
+      && Boolean(script?.markdownOnly) === definition.markdownOnly
+      && Boolean(script?.promptOnly) === definition.promptOnly
+      && !script?.disabled,
+    );
+    let script = regexScripts.find((candidate: any) => candidate?.id === definition.id);
+    if (!script && equivalent) continue;
+    if (!script) {
+      script = {};
+      regexScripts.push(script);
+    }
+    Object.assign(script, definition, {
+      findRegex: MVU_HIDE_UPDATE_REGEX,
+      replaceString: '',
+      trimStrings: [],
+      placement: [2],
+      disabled: !enabled,
+      substituteRegex: false,
+      minDepth: null,
+      maxDepth: null,
+    });
   }
 }
 

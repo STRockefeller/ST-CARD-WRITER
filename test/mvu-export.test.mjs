@@ -41,5 +41,12 @@ assert.match(source, /<JSONPatch>\\s\*\\\[/);
 assert.match(source, /變數更新規則\|Variable Update Rules/);
 assert.match(source, /Never output a bare array directly under <UpdateVariable>/);
 assert.doesNotMatch(source, /content\.includes\('<JSONPatch>'\)/);
+assert.match(source, /MVU_HIDE_DISPLAY_REGEX_ID = '[0-9a-f-]+'/);
+assert.match(source, /MVU_HIDE_PROMPT_REGEX_ID = '[0-9a-f-]+'/);
+assert.match(source, /MVU_HIDE_UPDATE_REGEX = '\/<UpdateVariable>/);
+assert.match(source, /setBundledMvuRegexOnData\(data, enabled\)/);
+assert.match(source, /markdownOnly: true, promptOnly: false/);
+assert.match(source, /markdownOnly: false, promptOnly: true/);
+assert.match(source, /placement: \[2\]/);
 
 console.log('MVU export compatibility test passed');

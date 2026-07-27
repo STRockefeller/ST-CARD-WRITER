@@ -126,7 +126,7 @@ The optional **MVU Variables** tab creates two ordinary, editable lorebook entri
 - `[initvar] Initial Variables (keep disabled)`: a JSON object loaded into MVU `stat_data`. MVU identifies this entry by its comment even though the lorebook entry is disabled.
 - `[mvu_update] Variable Update Rules`: persistent instructions that ask the model to emit MagVarUpdate-compatible JSON Patch updates.
 
-The editor provides a beginner-friendly variable table for paths, types, initial values, adding, and deletion, while retaining a collapsible raw JSON editor for advanced structures. Both the variable tree and update rules support the existing AI discuss/revise workflow. It validates the initial JSON and preserves both entries when MVU is disabled. Export safely merges a Tavern Helper script that loads the official MagVarUpdate runtime; existing card scripts are preserved. Custom status-bar UI is intentionally outside this initial implementation.
+The editor provides a beginner-friendly variable table for paths, types, initial values, adding, and deletion, while retaining a collapsible raw JSON editor for advanced structures. Both the variable tree and update rules support the existing AI discuss/revise workflow. It validates the initial JSON and preserves both entries when MVU is disabled. Export safely merges a Tavern Helper script that loads the official MagVarUpdate runtime plus character regexes that hide `<UpdateVariable>` blocks from display and subsequent prompts; existing card scripts and regexes are preserved. Custom status-bar UI is intentionally outside this initial implementation.
 
 ## Import and Export
 
