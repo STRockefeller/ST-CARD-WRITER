@@ -1378,6 +1378,16 @@ function setBundledMvuRuntimeOnData(data: CharacterCardV2['data'], enabled: bool
   const extensions = (data.extensions ??= {});
   const tavernHelper = ((extensions as any).tavern_helper ??= {});
   const scripts = Array.isArray(tavernHelper.scripts) ? tavernHelper.scripts : (tavernHelper.scripts = []);
+  if (!enabled) {
+    // SillyTavern warns about embedded scripts even when their enabled flag is false.
+    // Remove only the assets managed by this editor; they are recreated on demand
+    // when MVU is enabled again, while unrelated user scripts remain untouched.
+    tavernHelper.scripts = scripts.filter((script: any) =>
+      script?.id !== MVU_RUNTIME_ID && script?.id !== MVU_LEGACY_RUNTIME_ID,
+    );
+    removeBundledMvuRegexFromData(data);
+    return;
+  }
   let runtime = scripts.find((script: any) => script?.id === MVU_RUNTIME_ID || script?.id === MVU_LEGACY_RUNTIME_ID);
   if (!runtime && scripts.some((script: any) => typeof script?.content === 'string' && script.content.includes('MagicalAstrogy/MagVarUpdate'))) {
     setBundledMvuRegexOnData(data, enabled);
@@ -1405,6 +1415,14 @@ function setBundledMvuRuntimeOnData(data: CharacterCardV2['data'], enabled: bool
     runtime.export_with = { data: true, button: true };
   }
   setBundledMvuRegexOnData(data, enabled);
+}
+
+function removeBundledMvuRegexFromData(data: CharacterCardV2['data']) {
+  const extensions = data.extensions as any;
+  if (!Array.isArray(extensions?.regex_scripts)) return;
+  extensions.regex_scripts = extensions.regex_scripts.filter((script: any) =>
+    script?.id !== MVU_HIDE_DISPLAY_REGEX_ID && script?.id !== MVU_HIDE_PROMPT_REGEX_ID,
+  );
 }
 
 function setBundledMvuRegexOnData(data: CharacterCardV2['data'], enabled: boolean) {
