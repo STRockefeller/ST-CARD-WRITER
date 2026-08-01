@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Brain, CheckCircle2, ChevronDown, Clipboard, Database, Download, FileJson, Image, ImageUp, Languages, PanelLeftClose, PanelLeftOpen, Plus, Save, Settings, Sparkles, Trash2, UserRound, WandSparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import type { AppSettings, CardProject, CharacterBook, CharacterCardV2, LorebookEntry } from './types';
+import type { AppSettings, CardProject, CharacterBook, CharacterCardV2, LorebookEntry, ValueTrackerSchema } from './types';
 import i18n from './i18n';
 
 const brainstormTemplates = ['brainstorm', 'revise_card', 'generate_card', 'generate_lorebook', 'generate_mvu', 'field_rewrite'];
@@ -40,7 +40,8 @@ type LLMRunRequest = {
 type FieldTarget =
   | { kind: 'card'; key: keyof CardProject['card']['data']; label: string }
   | { kind: 'lorebook'; key: keyof CharacterBook; label: string }
-  | { kind: 'loreEntry'; index: number; entryId?: number; key: keyof LorebookEntry; label: string };
+  | { kind: 'loreEntry'; index: number; entryId?: number; key: keyof LorebookEntry; label: string }
+  | { kind: 'valueTrackerSchema'; label: string };
 
 export function App() {
   const { t } = useTranslation();
@@ -300,7 +301,7 @@ export function App() {
       runLLM.mutate({
         template: 'field_rewrite',
         conversationId: nextConversationId,
-        input: buildFieldAIPrompt(target.label, currentValue, mode, direction),
+        input: buildFieldAIPrompt(target, currentValue, mode, direction),
         autoApplyFieldTarget: target,
       });
       return;
@@ -309,7 +310,7 @@ export function App() {
     setTab('brainstorm');
     setLlmTemplate('brainstorm');
     setConversationId(`field_${target.kind}_${Date.now()}`);
-    setLlmInput(buildFieldAIPrompt(target.label, currentValue, mode));
+    setLlmInput(buildFieldAIPrompt(target, currentValue, mode));
   };
 
   const requestDeleteProject = (project: CardProject) => {
@@ -446,6 +447,7 @@ export function App() {
               <Tab id="card" label={t('card')} icon={<Sparkles size={16} />} active={tab} onClick={setTab} />
               <Tab id="lorebook" label={t('lorebook')} icon={<BookOpen size={16} />} active={tab} onClick={setTab} />
               <Tab id="mvu" label={t('mvuDesigner')} icon={<Database size={16} />} active={tab} onClick={setTab} />
+              <Tab id="valueTracker" label={t('valueTracker')} icon={<CheckCircle2 size={16} />} active={tab} onClick={setTab} />
               <Tab id="tokens" label={t('tokens')} icon={<CheckCircle2 size={16} />} active={tab} onClick={setTab} />
               <Tab id="review" label={t('review')} icon={<Languages size={16} />} active={tab} onClick={setTab} />
               <Tab id="settings" label={t('settings')} icon={<Settings size={16} />} active={tab} onClick={setTab} />
@@ -473,6 +475,7 @@ export function App() {
             {tab === 'card' && <CardEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
             {tab === 'lorebook' && <LorebookEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
             {tab === 'mvu' && <MvuEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
+            {tab === 'valueTracker' && <ValueTrackerEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
             {tab === 'tokens' && <TokenPanel project={draft} tokenData={countDraftBudget(draft)} updateDraft={updateDraft} />}
             {tab === 'review' && (
               <LLMPanel
@@ -827,6 +830,204 @@ function LorebookEditor({
       </div>
     </section>
   );
+}
+
+const DEFAULT_VALUE_TRACKER_SCHEMA: ValueTrackerSchema = {
+  id: 'default',
+  name: 'Default tracker',
+  version: 1,
+  fields: [
+    { id: 'story.location', label: 'Location', type: 'string', default: '', description: 'Current scene location.', constraints: {}, prompt: { include: true, priority: 50 }, automation: { rules: [] }, retrieval: { mode: 'always', keywords: [], regex: '', recentTurns: 5 } },
+    { id: 'relationship.trust', label: 'Trust', type: 'number', default: 50, description: 'Current trust level.', constraints: { min: 0, max: 100, step: 1 }, prompt: { include: true, priority: 80 }, automation: { rules: [] }, retrieval: { mode: 'always', keywords: [], regex: '', recentTurns: 5 } },
+  ],
+};
+
+function ValueTrackerEditor({ project, updateDraft, startFieldAI }: {
+  project: CardProject;
+  updateDraft: (updater: (project: CardProject) => void) => void;
+  startFieldAI: (target: FieldTarget, value: unknown, mode: 'discuss' | 'revise') => void;
+}) {
+  const { t } = useTranslation();
+  const binding = (project.card.data.extensions as any)?.st_value_tracker;
+  const rawSchema = binding?.schema;
+  const schema = rawSchema ? normalizeValueTrackerSchema(rawSchema) : undefined;
+  const [text, setText] = useState(() => JSON.stringify(schema ?? DEFAULT_VALUE_TRACKER_SCHEMA, null, 2));
+  const [error, setError] = useState('');
+
+  useEffect(() => setText(JSON.stringify(schema ?? DEFAULT_VALUE_TRACKER_SCHEMA, null, 2)), [binding]);
+  useEffect(() => {
+    if (!rawSchema || !schema || JSON.stringify(rawSchema) === JSON.stringify(schema)) return;
+    updateDraft((draft) => {
+      const tracker = (draft.card.data.extensions as any)?.st_value_tracker;
+      if (tracker?.schema) {
+        tracker.formatVersion = 1;
+        tracker.schema = normalizeValueTrackerSchema(tracker.schema);
+      }
+    });
+  }, [binding]);
+
+  const enable = () => updateDraft((draft) => {
+    const extensions = (draft.card.data.extensions ??= {});
+    (extensions as any).st_value_tracker = { formatVersion: 1, schema: structuredClone(DEFAULT_VALUE_TRACKER_SCHEMA) };
+  });
+  const disable = () => updateDraft((draft) => {
+    if (draft.card.data.extensions) delete (draft.card.data.extensions as any).st_value_tracker;
+  });
+  const updateSchema = (updater: (schema: ValueTrackerSchema) => void) => updateDraft((draft) => {
+    const tracker = (draft.card.data.extensions as any)?.st_value_tracker;
+    if (!tracker?.schema) return;
+    const next = normalizeValueTrackerSchema(tracker.schema);
+    updater(next);
+    tracker.formatVersion = 1;
+    tracker.schema = next;
+  });
+  const updateField = (index: number, updater: (field: ValueTrackerSchema['fields'][number]) => void) => updateSchema((next) => updater(next.fields[index]));
+  const addField = () => updateSchema((next) => {
+    let suffix = next.fields.length + 1;
+    let id = `field.${suffix}`;
+    while (next.fields.some((field) => field.id === id)) id = `field.${++suffix}`;
+    next.fields.push({ id, label: `Field ${suffix}`, type: 'string', default: '', description: '', constraints: {}, prompt: { include: true, priority: 50 }, automation: { rules: [] }, retrieval: { mode: 'always', keywords: [], regex: '', recentTurns: 5 } });
+  });
+  const removeField = (index: number) => updateSchema((next) => next.fields.splice(index, 1));
+  const apply = () => {
+    try {
+      const next = normalizeValueTrackerSchema(JSON.parse(text));
+      validateValueTrackerSchema(next);
+      updateDraft((draft) => {
+        const extensions = (draft.card.data.extensions ??= {});
+        (extensions as any).st_value_tracker = { formatVersion: 1, schema: next };
+      });
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  return <section className="stack">
+    <section className="entry">
+      <div className="entry-head"><strong>{t('valueTracker')}</strong><span className="compat-badge">ST-Value-Tracker · formatVersion 1</span></div>
+      <p className="hint">{t('valueTrackerHint')} <a href="https://github.com/STRockefeller/ST-Value-Tracker" target="_blank" rel="noreferrer">{t('valueTrackerRepo')}</a></p>
+      {!schema ? <button className="primary inline" onClick={enable}><Plus size={16} /> {t('enableValueTrackerPreset')}</button> : <>
+        <div className="entry-head">
+          <span className="field-ai-actions"><button onClick={() => startFieldAI({ kind: 'valueTrackerSchema', label: 'ST-Value-Tracker schema' }, schema, 'discuss')}>{t('aiDiscuss')}</button><button onClick={() => startFieldAI({ kind: 'valueTrackerSchema', label: 'ST-Value-Tracker schema' }, schema, 'revise')}>{t('aiRevise')}</button></span>
+          <button className="danger" onClick={disable}><Trash2 size={16} /> {t('disableValueTracker')}</button>
+        </div>
+        <div className="compact-grid value-tracker-meta">
+          <label className="field"><span>{t('schemaId')}</span><input value={schema.id} onChange={(event) => updateSchema((next) => { next.id = event.target.value; })} /></label>
+          <label className="field"><span>{t('schemaName')}</span><input value={schema.name} onChange={(event) => updateSchema((next) => { next.name = event.target.value; })} /></label>
+          <label className="field"><span>{t('schemaVersion')}</span><input type="number" min={1} value={schema.version} onChange={(event) => updateSchema((next) => { next.version = Math.max(1, Number(event.target.value) || 1); })} /></label>
+        </div>
+        <div className="entry-head"><strong>{t('trackerFields')}</strong><button className="primary inline" onClick={addField}><Plus size={16} /> {t('addTrackerField')}</button></div>
+        <div className="value-tracker-fields">{schema.fields.map((field, index) => <article className="entry value-tracker-field" key={`${field.id}-${index}`}>
+          <div className="entry-head"><strong>{field.label || field.id}</strong><button className="danger icon-button" aria-label={t('deleteEntry')} onClick={() => removeField(index)}><Trash2 size={15} /></button></div>
+          <div className="compact-grid">
+            <label className="field"><span>{t('fieldId')}</span><input value={field.id} onChange={(event) => updateField(index, (next) => { next.id = event.target.value; })} /></label>
+            <label className="field"><span>{t('fieldLabel')}</span><input value={field.label} onChange={(event) => updateField(index, (next) => { next.label = event.target.value; })} /></label>
+            <label className="field"><span>{t('variableType')}</span><select value={field.type} onChange={(event) => updateField(index, (next) => { next.type = event.target.value as any; next.default = defaultValueForTrackerType(next.type); })}>{['string', 'text', 'number', 'integer', 'boolean', 'enum', 'multiselect', 'date', 'time', 'counter'].map((type) => <option value={type} key={type}>{type}</option>)}</select></label>
+            <label className="field"><span>{t('defaultValue')}</span>{field.type === 'boolean' ? <select value={String(field.default)} onChange={(event) => updateField(index, (next) => { next.default = event.target.value === 'true'; })}><option value="false">false</option><option value="true">true</option></select> : <input type={['number', 'integer', 'counter'].includes(field.type) ? 'number' : 'text'} value={Array.isArray(field.default) ? field.default.join(', ') : String(field.default ?? '')} onChange={(event) => updateField(index, (next) => { next.default = parseTrackerDefault(next.type, event.target.value); })} />}</label>
+          </div>
+          <label className="field"><span>{t('description')}</span><textarea rows={2} value={field.description} onChange={(event) => updateField(index, (next) => { next.description = event.target.value; })} /></label>
+          <div className="compact-grid">
+            <label className="checkline"><input type="checkbox" checked={field.prompt.include} onChange={(event) => updateField(index, (next) => { next.prompt.include = event.target.checked; })} /> {t('includeForLlm')}</label>
+            <label className="field"><span>{t('promptPriority')}</span><input type="number" value={field.prompt.priority} onChange={(event) => updateField(index, (next) => { next.prompt.priority = Number(event.target.value) || 0; })} /></label>
+            {['number', 'integer', 'counter'].includes(field.type) && <><label className="field"><span>Min</span><input type="number" value={String(field.constraints.min ?? '')} onChange={(event) => updateField(index, (next) => { if (event.target.value === '') delete next.constraints.min; else next.constraints.min = Number(event.target.value); })} /></label><label className="field"><span>Max</span><input type="number" value={String(field.constraints.max ?? '')} onChange={(event) => updateField(index, (next) => { if (event.target.value === '') delete next.constraints.max; else next.constraints.max = Number(event.target.value); })} /></label></>}
+          </div>
+        </article>)}</div>
+        <details className="entry mvu-json-details">
+          <summary>{t('advancedJsonEditor')}</summary>
+          <p className="hint">{t('valueTrackerJsonHint')}</p>
+          <textarea className={error ? 'json-editor invalid' : 'json-editor'} rows={22} value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
+          {error && <p className="validation-error">{error}</p>}
+          <button className="primary inline" onClick={apply}><Save size={16} /> {t('applySchema')}</button>
+        </details>
+      </>}
+    </section>
+  </section>;
+}
+
+function defaultValueForTrackerType(type: ValueTrackerSchema['fields'][number]['type']) {
+  if (['number', 'integer', 'counter'].includes(type)) return 0;
+  if (type === 'boolean') return false;
+  if (type === 'multiselect') return [];
+  return '';
+}
+
+function parseTrackerDefault(type: ValueTrackerSchema['fields'][number]['type'], value: string) {
+  if (['number', 'integer', 'counter'].includes(type)) return Number(value) || 0;
+  if (type === 'multiselect') return value.split(',').map((item) => item.trim()).filter(Boolean);
+  return value;
+}
+
+function validateValueTrackerSchema(schema: ValueTrackerSchema) {
+  if (!schema || typeof schema !== 'object') throw new Error('Schema must be an object.');
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(schema.id)) throw new Error('Schema ID is invalid.');
+  if (!schema.name || !Array.isArray(schema.fields)) throw new Error('Schema name and fields are required.');
+  const supported = new Set(['string', 'text', 'number', 'integer', 'boolean', 'enum', 'multiselect', 'date', 'time', 'counter']);
+  const ids = new Set<string>();
+  for (const field of schema.fields) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(field.id) || ids.has(field.id)) throw new Error(`Invalid or duplicate field ID: ${field.id}`);
+    if (!supported.has(field.type)) throw new Error(`Unsupported field type: ${field.type}`);
+    if (!field.label || !field.prompt || typeof field.prompt.include !== 'boolean' || !Number.isFinite(field.prompt.priority)) throw new Error(`Field ${field.id} is missing required label or prompt settings.`);
+    if (!field.constraints || typeof field.constraints !== 'object') throw new Error(`Field ${field.id} has invalid constraints.`);
+    ids.add(field.id);
+  }
+}
+
+function normalizeValueTrackerSchema(raw: any): ValueTrackerSchema {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const supported = ['string', 'text', 'number', 'integer', 'boolean', 'enum', 'multiselect', 'date', 'time', 'counter'];
+  const fields = Array.isArray(source.fields) ? source.fields.map((item: any, index: number) => {
+    const field = item && typeof item === 'object' ? item : {};
+    const type = supported.includes(field.type) ? field.type : 'string';
+    const constraints = field.constraints && typeof field.constraints === 'object' ? structuredClone(field.constraints) : {};
+    for (const key of ['min', 'max', 'step', 'options']) {
+      if (field[key] !== undefined && constraints[key] === undefined) constraints[key] = structuredClone(field[key]);
+    }
+    const normalized = {
+      id: String(field.id ?? `field.${index + 1}`).trim(),
+      label: String(field.label ?? field.name ?? field.id ?? `Field ${index + 1}`).trim(),
+      type,
+      default: field.default,
+      description: String(field.description ?? ''),
+      constraints,
+      prompt: {
+        include: field.prompt?.include !== false,
+        priority: Number.isFinite(Number(field.prompt?.priority)) ? Number(field.prompt.priority) : 50,
+      },
+      automation: {
+        ...(field.automation && typeof field.automation === 'object' ? structuredClone(field.automation) : {}),
+        rules: Array.isArray(field.automation?.rules) ? structuredClone(field.automation.rules) : [],
+      },
+      retrieval: {
+        mode: ['always', 'keyword', 'regex', 'recent'].includes(field.retrieval?.mode) ? field.retrieval.mode : 'always',
+        keywords: Array.isArray(field.retrieval?.keywords) ? field.retrieval.keywords.map(String) : [],
+        regex: String(field.retrieval?.regex ?? ''),
+        recentTurns: Math.max(1, Number(field.retrieval?.recentTurns) || 5),
+      },
+    } as ValueTrackerSchema['fields'][number];
+    normalized.default = coerceTrackerDefault(normalized.type, normalized.default, normalized.constraints);
+    return normalized;
+  }) : [];
+  return {
+    id: String(source.id ?? 'default').trim(),
+    name: String(source.name ?? 'Untitled tracker').trim(),
+    version: Math.max(1, Math.trunc(Number(source.version) || 1)),
+    fields,
+  };
+}
+
+function coerceTrackerDefault(type: ValueTrackerSchema['fields'][number]['type'], value: unknown, constraints: Record<string, unknown>) {
+  if (type === 'boolean') return value === true || value === 'true' || value === 1;
+  if (['number', 'integer', 'counter'].includes(type)) {
+    let number = Number(value);
+    if (!Number.isFinite(number)) number = 0;
+    if (type !== 'number') number = Math.trunc(number);
+    if (Number.isFinite(Number(constraints.min))) number = Math.max(number, Number(constraints.min));
+    if (Number.isFinite(Number(constraints.max))) number = Math.min(number, Number(constraints.max));
+    return number;
+  }
+  if (type === 'multiselect') return Array.isArray(value) ? value.map(String) : [];
+  return value == null ? '' : String(value);
 }
 
 const MVU_INITIAL_COMMENT = '[initvar] Initial Variables (keep disabled)';
@@ -1964,7 +2165,19 @@ function getErrorMessage(error: unknown) {
   return String(error);
 }
 
-function buildFieldAIPrompt(label: string, currentValue: string, mode: 'discuss' | 'revise', direction = '') {
+function buildFieldAIPrompt(target: FieldTarget, currentValue: string, mode: 'discuss' | 'revise', direction = '') {
+  const label = target.label;
+  if (target.kind === 'valueTrackerSchema') {
+    const shared = [
+      'This target is the complete ST-Value-Tracker formatVersion 1 schema stored at data.extensions.st_value_tracker.schema.',
+      'Use only supported field types: string, text, number, integer, boolean, enum, multiselect, date, time, and counter.',
+      'Field IDs are immutable storage keys. Preserve existing IDs unless the user explicitly requests a migration. Keep defaults compatible with their field types.',
+      'Every field must use label (never name), description, default, constraints, prompt {include, priority}, automation {rules}, and retrieval {mode, keywords, regex, recentTurns}. Put min/max/step/options inside constraints, never at the field root.',
+      'Do not use MVU paths, stat_data, JSON Patch, delta flags, or MVU update semantics in this schema. The card stores a reusable ST-Value-Tracker schema, never chat-specific values.',
+    ];
+    if (mode === 'discuss') return [...shared, 'Discuss improvements and tradeoffs. Do not return a replacement schema unless explicitly asked.', '', 'Current schema:', currentValue].join('\n');
+    return [...shared, 'Return exactly one fenced JSON code block containing the complete replacement schema object, with no wrapper such as st_value_tracker or schema.', direction ? `Editing direction: ${direction}` : 'Improve the schema while preserving its intent and compatibility.', '', 'Current schema:', currentValue].join('\n');
+  }
   if (mode === 'discuss') {
     return [
       `請針對欄位 ${label} 展開討論。`,
@@ -1989,6 +2202,13 @@ function buildFieldAIPrompt(label: string, currentValue: string, mode: 'discuss'
 
 function applyFieldTarget(project: CardProject, target: FieldTarget, value: string) {
   const clean = stripFieldFence(value);
+  if (target.kind === 'valueTrackerSchema') {
+    const schema = normalizeValueTrackerSchema(JSON.parse(clean));
+    validateValueTrackerSchema(schema);
+    const extensions = (project.card.data.extensions ??= {});
+    (extensions as any).st_value_tracker = { formatVersion: 1, schema };
+    return;
+  }
   if (target.kind === 'card') {
     if (target.key === 'alternate_greetings') {
       const match = target.label.match(/\[(\d+)\]/);

@@ -105,3 +105,38 @@ func TestGenerateMVUPromptHasStrictSchemaAndCompleteContext(t *testing.T) {
 		t.Fatal("generate_mvu prompt still asks the model to generate protocol boilerplate")
 	}
 }
+
+func TestOptionalFeaturePromptsAreStrictlyIsolated(t *testing.T) {
+	project := model.NewProject("Plain card")
+	project.Card.Data.Extensions = map[string]any{
+		"st_value_tracker": map[string]any{"formatVersion": float64(1)}, // disabled: no schema binding
+		"tavern_helper":    map[string]any{"scripts": []any{map[string]any{"content": "MagVarUpdate secret runtime"}}},
+	}
+	project.Lorebook.Entries = []model.LorebookEntry{{Comment: "[initvar] Initial Variables (keep disabled)", Content: `{"trust":10}`, Enabled: false}}
+
+	prompt := BuildPrompt(TemplateRequest{Template: "brainstorm", Locale: "en", Project: project})
+	for _, forbidden := range []string{"ST VALUE TRACKER RULES", "st_value_tracker", "MVU AUTHORING RULES", "[initvar]", "MagVarUpdate secret runtime", `"trust":10`} {
+		if strings.Contains(prompt, forbidden) {
+			t.Fatalf("disabled feature leaked %q into prompt", forbidden)
+		}
+	}
+}
+
+func TestEnabledFeaturePromptsIncludeTheirContracts(t *testing.T) {
+	project := model.NewProject("Tracked card")
+	project.Card.Data.Extensions = map[string]any{"st_value_tracker": map[string]any{
+		"formatVersion": float64(1),
+		"schema":        map[string]any{"id": "default", "name": "Default tracker", "version": float64(1), "fields": []any{}},
+	}}
+	project.Lorebook.Entries = []model.LorebookEntry{{
+		Comment: "[initvar] Initial Variables (keep disabled)", Content: `{"trust":10}`, Enabled: false,
+		Extensions: map[string]any{"st_card_writer": map[string]any{"active": true}},
+	}}
+
+	prompt := BuildPrompt(TemplateRequest{Template: "brainstorm", Locale: "en", Project: project})
+	for _, required := range []string{"ST VALUE TRACKER RULES", "formatVersion 1", "Field IDs are immutable", "MVU AUTHORING RULES", "[initvar]", "trust"} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("enabled feature contract is missing %q", required)
+		}
+	}
+}

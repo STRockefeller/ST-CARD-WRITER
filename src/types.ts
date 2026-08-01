@@ -27,6 +27,25 @@ export interface ProjectSettings {
   worldview: string;
 }
 
+export type ValueTrackerFieldType = 'string' | 'text' | 'number' | 'integer' | 'boolean' | 'enum' | 'multiselect' | 'date' | 'time' | 'counter';
+
+export interface ValueTrackerSchema {
+  id: string;
+  name: string;
+  version: number;
+  fields: Array<{
+    id: string;
+    label: string;
+    type: ValueTrackerFieldType;
+    default: unknown;
+    description: string;
+    constraints: Record<string, unknown>;
+    prompt: { include: boolean; priority: number };
+    automation?: { minDelta?: number; maxDelta?: number; rules: unknown[] };
+    retrieval?: { mode: 'always' | 'keyword' | 'regex' | 'recent'; keywords: string[]; regex: string; recentTurns: number };
+  }>;
+}
+
 export interface CharacterCardV2 {
   spec: 'chara_card_v2';
   spec_version: string;

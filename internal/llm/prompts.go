@@ -25,9 +25,11 @@ func BuildPrompt(req TemplateRequest) string {
 
 	selected := templateInstruction(req.Template)
 	projectContext := formatProjectContext(req)
+	mvuEnabled := mvuPromptEnabled(req.Project) || req.Template == "mvu" || req.Template == "generate_mvu"
+	valueTrackerEnabled := valueTrackerPromptEnabled(req.Project)
 	parts := []string{
 		"Respond in this locale: " + locale + ". For zh-TW, use natural Traditional Chinese.",
-		cardWritingRules(),
+		cardWritingRules(mvuEnabled, valueTrackerEnabled),
 		formatTokenBudget(req.Project),
 		formatCreativePreferences(req.Project.Settings),
 		selected,
@@ -44,8 +46,9 @@ func BuildQuickToolPrompt(tool string, locale string, project model.Project) str
 	if locale == "" {
 		locale = "zh-TW"
 	}
-	card, _ := json.MarshalIndent(project.Card.Data, "", "  ")
-	lore, _ := json.MarshalIndent(project.Lorebook, "", "  ")
+	contextProject := isolatedPromptProject(project, mvuPromptEnabled(project), valueTrackerPromptEnabled(project))
+	card, _ := json.MarshalIndent(contextProject.Card.Data, "", "  ")
+	lore, _ := json.MarshalIndent(contextProject.Lorebook, "", "  ")
 	base := []string{
 		"Respond in this locale: " + locale + ". For zh-TW, use natural Traditional Chinese.",
 		"This is a one-shot utility. Return only the requested artifact, with no preamble, explanation, markdown fence, or follow-up question.",
@@ -114,10 +117,64 @@ func formatProjectContext(req TemplateRequest) string {
 	case "mvu":
 		return formatMVUContext(req.Project)
 	default:
-		card, _ := json.MarshalIndent(req.Project.Card.Data, "", "  ")
-		lore, _ := json.MarshalIndent(req.Project.Lorebook, "", "  ")
+		mvuEnabled := mvuPromptEnabled(req.Project) || req.Template == "generate_mvu"
+		contextProject := isolatedPromptProject(req.Project, mvuEnabled, valueTrackerPromptEnabled(req.Project))
+		card, _ := json.MarshalIndent(contextProject.Card.Data, "", "  ")
+		lore, _ := json.MarshalIndent(contextProject.Lorebook, "", "  ")
 		return "\nCurrent card data:\n" + string(card) + "\n\nCurrent lorebook:\n" + string(lore)
 	}
+}
+
+func valueTrackerPromptEnabled(project model.Project) bool {
+	value, ok := project.Card.Data.Extensions["st_value_tracker"]
+	if !ok || value == nil {
+		return false
+	}
+	tracker, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, ok = tracker["schema"]
+	return ok
+}
+
+func mvuPromptEnabled(project model.Project) bool {
+	for _, entry := range project.Lorebook.Entries {
+		comment := strings.ToLower(strings.TrimSpace(entry.Comment))
+		if strings.Contains(comment, "[initvar]") || strings.Contains(comment, "[mvu_update]") {
+			if entry.Enabled {
+				return true
+			}
+			if meta, ok := entry.Extensions["st_card_writer"].(map[string]any); ok {
+				if active, ok := meta["active"].(bool); ok && active {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isolatedPromptProject(project model.Project, includeMVU, includeValueTracker bool) model.Project {
+	copy := project
+	copy.Card.Data.Extensions = map[string]any{}
+	if includeValueTracker {
+		if tracker, ok := project.Card.Data.Extensions["st_value_tracker"]; ok {
+			copy.Card.Data.Extensions["st_value_tracker"] = tracker
+		}
+	}
+	if !includeMVU {
+		entries := make([]model.LorebookEntry, 0, len(project.Lorebook.Entries))
+		for _, entry := range project.Lorebook.Entries {
+			comment := strings.ToLower(strings.TrimSpace(entry.Comment))
+			if strings.Contains(comment, "[initvar]") || strings.Contains(comment, "[mvu_update]") {
+				continue
+			}
+			entries = append(entries, entry)
+		}
+		copy.Lorebook.Entries = entries
+	}
+	return copy
 }
 
 type translationCardData struct {
@@ -154,7 +211,12 @@ type translationContext struct {
 
 func formatTranslationContext(project model.Project) string {
 	entries := make([]translationLoreEntry, 0, len(project.Lorebook.Entries))
+	includeMVU := mvuPromptEnabled(project)
 	for _, entry := range project.Lorebook.Entries {
+		comment := strings.ToLower(strings.TrimSpace(entry.Comment))
+		if !includeMVU && (strings.Contains(comment, "[initvar]") || strings.Contains(comment, "[mvu_update]")) {
+			continue
+		}
 		entries = append(entries, translationLoreEntry{
 			ID:            entry.ID,
 			Keys:          entry.Keys,
@@ -413,8 +475,8 @@ func templateInstruction(template string) string {
 	}
 }
 
-func cardWritingRules() string {
-	return strings.Join([]string{
+func cardWritingRules(includeMVU, includeValueTracker bool) string {
+	rules := []string{
 		"CARD QUALITY RULES:",
 		"- Prefer multi-turn concept development: gather information, confirm understanding, then generate only on manual request.",
 		"- Permanent fields should be concise. Target roughly 600-1000 permanent tokens total: description 60-70%, personality 10-15%, scenario 15-25%.",
@@ -427,15 +489,27 @@ func cardWritingRules() string {
 		"- first_mes should be 2-3 paragraphs, set the scene, show {{char}} in action, and leave an opening for {{user}}. Do not describe {{user}}'s inner state or force {{user}} actions.",
 		"- Use straight quotes only in JSON-oriented output. Escape newlines in JSON string values. Avoid trailing commas.",
 		"- creator and character_version should not be empty in generated full-card JSON.",
-		"MVU AUTHORING RULES (apply whenever discussing or rewriting MVU initial variables or update rules):",
-		"- Treat every leaf type in the [initvar] tree as authoritative. Explicitly state number, string, boolean, array, object, or null constraints and preserve them during updates.",
-		"- For MVU JSON Patch, replace must preserve the declared type; delta is valid only for numbers; insert is valid only for arrays or explicitly extensible objects; remove should be used only for optional data.",
-		"- Every JSON Patch object uses the property named op (never operation), plus path and value where applicable.",
-		"- JSON Patch paths are relative to the stat_data root: use /character/affection, never /stat_data/character/affection and never /initvar/stat_data/character/affection.",
-		"- The JSON Patch array must be wrapped in <JSONPatch>...</JSONPatch>, nested inside <UpdateVariable>...</UpdateVariable>; a bare array directly inside UpdateVariable is invalid.",
-		"- Use JSON Pointer paths with leading slash and proper ~0/~1 escaping. Never create a path not declared by the initial tree unless the schema explicitly allows it.",
-		"- stat_data contains stored values. display_data may contain human-readable diffs such as 1->2 (Json_patch); never write those display strings back into stat_data.",
-		"- Update only for events that actually occurred in the latest reply. Do not repeat an update for an event already accounted for, and keep numeric values within their declared bounds.",
-		"- When rewriting only the human-authored policy section, preserve generated type-contract markers and the <status_current_variable>/<UpdateVariable>/<JSONPatch> protocol blocks exactly.",
-	}, "\n")
+	}
+	if includeValueTracker {
+		rules = append(rules,
+			"ST VALUE TRACKER RULES (this card has data.extensions.st_value_tracker enabled):",
+			"- Treat formatVersion 1 and schema {id, name, version, fields} as the authoritative character-card binding used by ST-Value-Tracker.",
+			"- Field IDs are immutable storage keys. Each field uses a supported type: string, text, number, integer, boolean, enum, multiselect, date, time, or counter.",
+			"- Preserve constraints, prompt visibility/priority, automation, and retrieval metadata. Do not invent chat values inside the character card; the card stores the reusable schema only.",
+		)
+	}
+	if includeMVU {
+		rules = append(rules,
+			"MVU AUTHORING RULES (this card has MVU enabled, or the selected mode explicitly targets MVU):",
+			"- Treat every leaf type in the [initvar] tree as authoritative. Explicitly state number, string, boolean, array, object, or null constraints and preserve them during updates.",
+			"- For MVU JSON Patch, replace must preserve the declared type; delta is valid only for numbers; insert is valid only for arrays or explicitly extensible objects; remove should be used only for optional data.",
+			"- Every JSON Patch object uses the property named op (never operation), plus path and value where applicable.",
+			"- JSON Patch paths are relative to the stat_data root: use /character/affection, never /stat_data/character/affection and never /initvar/stat_data/character/affection.",
+			"- The JSON Patch array must be wrapped in <JSONPatch>...</JSONPatch>, nested inside <UpdateVariable>...</UpdateVariable>; a bare array directly inside UpdateVariable is invalid.",
+			"- Use JSON Pointer paths with leading slash and proper ~0/~1 escaping. Never create a path not declared by the initial tree unless the schema explicitly allows it.",
+			"- stat_data contains stored values. display_data may contain human-readable diffs such as 1->2 (Json_patch); never write those display strings back into stat_data.",
+			"- Update only for events that actually occurred in the latest reply. Do not repeat an update for an event already accounted for, and keep numeric values within their declared bounds.",
+			"- When rewriting only the human-authored policy section, preserve generated type-contract markers and the <status_current_variable>/<UpdateVariable>/<JSONPatch> protocol blocks exactly.")
+	}
+	return strings.Join(rules, "\n")
 }

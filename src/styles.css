@@ -1100,6 +1100,17 @@ button:disabled {
 
 .mvu-json-details[open] > summary { margin-bottom: 14px; }
 
+.value-tracker-meta { align-items: end; }
+.value-tracker-fields { display: grid; gap: 12px; }
+.value-tracker-field { display: grid; gap: 12px; background: rgba(250, 252, 250, 0.92); }
+.value-tracker-field .compact-grid { grid-template-columns: repeat(4, minmax(140px, 1fr)); }
+.value-tracker-field .checkline { align-self: end; min-height: 42px; }
+.entry .hint a { color: var(--brand-strong); font-weight: 700; }
+
+@media (max-width: 900px) {
+  .value-tracker-field .compact-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+}
+
 .settings-panel {
   max-width: 720px;
 }
