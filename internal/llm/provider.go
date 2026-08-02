@@ -14,6 +14,8 @@ import (
 
 const systemInstruction = "You help create, edit, translate, and review SillyTavern character cards. Be precise and preserve structured fields."
 
+const requestTimeout = 5 * time.Minute
+
 type Client struct {
 	Provider string
 	APIKey   string
@@ -168,7 +170,7 @@ func (c Client) postJSON(endpoint string, body any, headers func(*http.Request),
 	}
 	req.Header.Set("Content-Type", "application/json")
 	headers(req)
-	res, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	res, err := (&http.Client{Timeout: requestTimeout}).Do(req)
 	if err != nil {
 		return fmt.Errorf("%s request failed: %w", c.providerName(), err)
 	}

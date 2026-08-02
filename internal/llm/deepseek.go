@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 )
 
 type DeepSeekClient struct {
@@ -40,7 +39,7 @@ func (c DeepSeekClient) Complete(prompt string) (string, error) {
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 
-	httpClient := &http.Client{Timeout: 90 * time.Second}
+	httpClient := &http.Client{Timeout: requestTimeout}
 	res, err := httpClient.Do(req)
 	if err != nil {
 		return "", err
