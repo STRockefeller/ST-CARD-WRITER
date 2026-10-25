@@ -1815,6 +1815,12 @@ function LLMPanel(props: {
   const runTranslateTask = () => {
     runTask('translate', `目標語言：${targetLanguage || '繁體中文'}\n${shortInstruction ? `翻譯注意事項：${shortInstruction}` : ''}`);
   };
+  const runCompressTask = (retainPercent?: number) => {
+    const target = retainPercent === undefined
+      ? '請自行判斷合適的壓縮幅度，不指定保留比例。'
+      : `請將壓縮後的自然語言文字總量控制在目前原文的 ${retainPercent}% 左右（約減少 ${100 - retainPercent}%），不是減少 ${retainPercent}%。以目前角色卡與 lorebook 的自然語言文字為基準，不將 JSON 結構、欄位名稱或程式碼計入文字量。`;
+    runTask('compress', `請壓縮目前角色卡與 lorebook。${target}\n保留可玩性、角色核心、關鍵設定、秘密、觸發條件與獨特語氣；優先刪除冗詞、重複敘述並精簡句子。保護巨集、變數名稱與程式碼，不要為了湊比例破壞必要規則。`);
+  };
   return (
     <section className="llm-layout">
       <div className="stack llm-control-panel">
@@ -1908,9 +1914,20 @@ function LLMPanel(props: {
               </>
             )}
             {props.template === 'compress' && (
-              <button className="primary inline" onClick={() => runTask('compress', '請直接壓縮目前角色卡與 lorebook，保留可玩性、角色核心、關鍵設定與觸發條件。')} disabled={props.running}>
-                <Sparkles size={16} /> {props.running ? '...' : t('runCompress')}
-              </button>
+              <>
+                <div className="task-actions">
+                  <button className="primary inline" onClick={() => runCompressTask()} disabled={props.running}>
+                    <Sparkles size={16} /> {t('runCompress')}
+                  </button>
+                  <button className="inline" onClick={() => runCompressTask(75)} disabled={props.running}>
+                    <Sparkles size={16} /> {t('runCompress75')}
+                  </button>
+                  <button className="inline" onClick={() => runCompressTask(50)} disabled={props.running}>
+                    <Sparkles size={16} /> {t('runCompress50')}
+                  </button>
+                </div>
+                <p className="hint">{t('compressLevelsHint')}</p>
+              </>
             )}
             {props.template === 'mvu' && (
               <button className="primary inline" onClick={() => runTask('mvu', '請直接檢查目前卡片的 MVU/狀態更新寫法，找出變數、規則、初始狀態與翻譯敏感問題。')} disabled={props.running}>
