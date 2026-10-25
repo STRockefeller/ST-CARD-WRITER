@@ -7,6 +7,28 @@ import (
 	"st-card-writer/internal/model"
 )
 
+func TestTranslationIgnoresCreativePreferences(t *testing.T) {
+	project := model.NewProject("Faithful translation")
+	project.Card.Data.Description = "A quiet farewell."
+	baseline := BuildPrompt(TemplateRequest{Template: "translate", Project: project})
+	project.Settings.NarrativePerson = "second"
+	project.Settings.Worldview = "future"
+	for _, style := range []string{"light_novel", "prose", "wuxia", "noir", "comedy", "adult_romance"} {
+		project.Settings.WritingStyle = style
+		translated := BuildPrompt(TemplateRequest{Template: "translate", Project: project})
+		if translated != baseline {
+			t.Fatalf("creative preferences changed translation prompt for %s", style)
+		}
+		if strings.Contains(translated, "CREATIVE PREFERENCES:") || !strings.Contains(translated, "preserving the source tone") {
+			t.Fatal("translation must preserve source voice without creative preferences")
+		}
+		generated := BuildPrompt(TemplateRequest{Template: "generate_card", Project: project})
+		if !strings.Contains(generated, "- Writing style: "+writingStyleInstruction(style)) {
+			t.Fatalf("generation lost selected writing style %s", style)
+		}
+	}
+}
+
 func TestTranslatePromptUsesCompactContext(t *testing.T) {
 	project := model.NewProject("MVU Test")
 	project.Card.Data.Description = "简体描述"

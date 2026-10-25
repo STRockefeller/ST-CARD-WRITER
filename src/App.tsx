@@ -2333,6 +2333,7 @@ function SettingsPanel({
             <option value="wuxia">{t('styleWuxia')}</option>
             <option value="noir">{t('styleNoir')}</option>
             <option value="comedy">{t('styleComedy')}</option>
+            <option value="adult_romance">{t('styleAdultRomance')}</option>
           </select>
         </label>
         <label className="field">
@@ -2414,6 +2415,7 @@ function ProjectSettingsPanel({
             <option value="wuxia">{t('styleWuxia')}</option>
             <option value="noir">{t('styleNoir')}</option>
             <option value="comedy">{t('styleComedy')}</option>
+            <option value="adult_romance">{t('styleAdultRomance')}</option>
           </select>
         </label>
         <label className="field">
