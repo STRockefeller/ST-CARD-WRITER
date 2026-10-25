@@ -9,6 +9,12 @@ import i18n from './i18n';
 const brainstormTemplates = ['brainstorm', 'revise_card', 'generate_card', 'generate_lorebook', 'generate_mvu', 'field_rewrite'];
 const reviewTemplates = ['review', 'translate', 'compress', 'mvu'];
 const reviewFocusOptions = ['overall', 'llm_clarity', 'play_experience', 'token_budget', 'lorebook', 'mvu'];
+const tokenBudgetPresets = [
+  { label: 'budgetLight', permanentBudget: 1200, dynamicBudget: 1800, lorebookBudget: 1024 },
+  { label: 'budgetMedium', permanentBudget: 2400, dynamicBudget: 3600, lorebookBudget: 2048 },
+  { label: 'budgetHigh', permanentBudget: 4800, dynamicBudget: 7200, lorebookBudget: 4096 },
+  { label: 'budgetVeryHigh', permanentBudget: 9600, dynamicBudget: 14400, lorebookBudget: 8192 },
+];
 const providerDefaults: Record<AppSettings['llmProvider'], string> = {
   deepseek: 'deepseek-v4-flash',
   openai: 'gpt-4.1-mini',
@@ -1726,6 +1732,26 @@ function TokenPanel({ project, tokenData, updateDraft }: { project: CardProject;
           </div>
         ))}
       </div>
+      <div className="budget-presets" role="group" aria-label={t('budgetPresets')}>
+        <span>{t('budgetPresets')}</span>
+        {tokenBudgetPresets.map(({ label, ...budgets }) => {
+          const selected = project.settings.permanentBudget === budgets.permanentBudget
+            && project.settings.dynamicBudget === budgets.dynamicBudget
+            && project.settings.lorebookBudget === budgets.lorebookBudget;
+          return (
+            <button
+              key={label}
+              type="button"
+              className={selected ? 'primary' : 'secondary'}
+              aria-pressed={selected}
+              onClick={() => updateDraft((p) => { Object.assign(p.settings, budgets); })}
+            >
+              {t(label)}
+            </button>
+          );
+        })}
+      </div>
+      <p className="hint">{t('budgetPresetsHint')}</p>
       <div className="compact-grid">
         <NumberField label="permanentBudget" value={project.settings.permanentBudget} onChange={(value) => updateDraft((p) => (p.settings.permanentBudget = value))} />
         <NumberField label="dynamicBudget" value={project.settings.dynamicBudget} onChange={(value) => updateDraft((p) => (p.settings.dynamicBudget = value))} />

@@ -117,6 +117,13 @@ button:disabled {
   box-shadow: 0 8px 18px rgba(31, 95, 79, 0.22);
 }
 
+.budget-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .secondary {
   background: rgba(255, 255, 255, 0.86);
 }
