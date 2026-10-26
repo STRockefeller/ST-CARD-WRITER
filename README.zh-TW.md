@@ -7,6 +7,7 @@
 ## 主要功能
 
 - 建立與編輯 SillyTavern V2 角色卡。
+- 在創作偏好選擇單一角色或 Storyteller 撰寫模式；Storyteller 可扮演故事中角色、擔任導演推進劇情，或依需求決定參與方式。模式適用於各項 AI 協作，匯出仍使用標準 V2 格式。
 - 建立獨立 Lorebook，或匯出時嵌入 `data.character_book`。
 - 匯入 V2、V3、舊式 SillyTavern JSON，以及含 `chara` metadata 的 PNG 卡片。
 - 加入 PNG、JPEG、WebP、GIF 或 BMP 圖片，調整 2:3 取景後輸出 PNG 角色卡。

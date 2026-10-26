@@ -23,7 +23,7 @@ func BuildPrompt(req TemplateRequest) string {
 		locale = "zh-TW"
 	}
 
-	selected := templateInstruction(req.Template)
+	selected := templateInstructionForProject(req.Template, req.Project.Settings)
 	projectContext := formatProjectContext(req)
 	mvuEnabled := mvuPromptEnabled(req.Project) || req.Template == "mvu" || req.Template == "generate_mvu"
 	valueTrackerEnabled := valueTrackerPromptEnabled(req.Project)
@@ -33,7 +33,7 @@ func BuildPrompt(req TemplateRequest) string {
 	}
 	parts := []string{
 		"Respond in this locale: " + locale + ". For zh-TW, use natural Traditional Chinese.",
-		cardWritingRules(mvuEnabled, valueTrackerEnabled),
+		projectCardWritingRules(req.Project.Settings, req.Template, mvuEnabled, valueTrackerEnabled),
 		formatTokenBudget(req.Project),
 		creativePreferences,
 		selected,
@@ -58,6 +58,7 @@ func BuildQuickToolPrompt(tool string, locale string, project model.Project) str
 		"This is a one-shot utility. Return only the requested artifact, with no preamble, explanation, markdown fence, or follow-up question.",
 		"Understand the complete character card and lorebook before answering. Do not rewrite the card.",
 		formatCreativePreferences(project.Settings),
+		storytellerContext(project.Settings),
 		"Current card data:\n" + string(card),
 		"Current lorebook:\n" + string(lore),
 	}
@@ -73,6 +74,8 @@ func BuildQuickToolPrompt(tool string, locale string, project model.Project) str
 			"BOORU_TAGS:",
 			"<comma-separated booru-style tags>",
 		}, "\n"))
+	} else if project.Settings.CardType == "storyteller" {
+		base = append(base, storytellerPersonaInstruction(project.Settings))
 	} else {
 		base = append(base, strings.Join([]string{
 			"Create a concise persona description for the human user to roleplay opposite this card.",
@@ -102,7 +105,7 @@ func formatCreativePreferences(settings model.ProjectSettings) string {
 	} else {
 		lines = append(lines, "- Writing style: unset; infer from the user's request and current card.")
 	}
-	if person := narrativePersonInstruction(settings.NarrativePerson); person != "" {
+	if person := projectNarrativePersonInstruction(settings); person != "" {
 		lines = append(lines, "- Narrative person: "+person)
 	} else {
 		lines = append(lines, "- Narrative person: unset; choose what best serves the card unless the user specifies.")
@@ -484,21 +487,28 @@ func templateInstruction(template string) string {
 	}
 }
 
-func cardWritingRules(includeMVU, includeValueTracker bool) string {
-	rules := []string{
-		"CARD QUALITY RULES:",
-		"- Prefer multi-turn concept development: gather information, confirm understanding, then generate only on manual request.",
-		"- Permanent fields should be concise. Target roughly 600-1000 permanent tokens total: description 60-70%, personality 10-15%, scenario 15-25%.",
-		"- The 600-1000 permanent token target is a quality range, not a hard ceiling. If the user budget is larger, use the extra room for clearer motivations, relationships, behavioral rules, and scenario hooks instead of padding.",
-		"- description should include physical details, core traits, formative background, motivations/goals, and minimal world context. Use lorebooks for heavy worldbuilding.",
-		"- In meta-instruction fields, use {{char}} and {{user}}. Avoid pronouns for {{char}} in instructional prose when clarity matters.",
-		"- personality should be compact: comma list, short sentences, or a clear psychological framework.",
-		"- scenario must be instructional state, not a novel excerpt. Include relationship to {{user}}, current situation, routine/behavior patterns, mood/goals, and open-ended hooks.",
-		"- mes_example should start with <START>, use a consistent dialogue format, show {{char}} voice, and never write {{user}} dialogue or actions.",
-		"- first_mes should be 2-3 paragraphs, set the scene, show {{char}} in action, and leave an opening for {{user}}. Do not describe {{user}}'s inner state or force {{user}} actions.",
-		"- Use straight quotes only in JSON-oriented output. Escape newlines in JSON string values. Avoid trailing commas.",
-		"- creator and character_version should not be empty in generated full-card JSON.",
+func projectCardWritingRules(settings model.ProjectSettings, template string, includeMVU, includeValueTracker bool) string {
+	rules := []string{"CARD QUALITY RULES:"}
+	if template != "translate" {
+		if settings.CardType == "storyteller" {
+			rules = append(rules, storytellerContext(settings),
+				"- Prefer multi-turn concept development; generate only on manual request. Respect the user's control and authorization scope.",
+				"- description defines the playable premise, essential world rules, hosting responsibilities, NPC portrayal, and user participation. Move extensive cast, location, faction, and secret details to lorebooks.",
+				"- personality describes narrative voice and hosting style; it may be concise or empty. Do not invent a narrator biography, appearance, or personal desires.",
+				"- scenario defines the starting situation, conflicts, and open hooks; do not require an in-story user identity or prewrite outcomes unless requested.",
+				"- first_mes and alternate greetings demonstrate an immersive scene. Leave room for user participation implicitly through unresolved events, NPC behavior, or scene tension; do not append instructions telling the user how to participate. No fixed paragraph count or single-character entrance is required.",
+				"- mes_example starts with <START> and uses a consistent dialogue format; demonstrate environment, distinct named NPC voices, and responses to user input within the selected control boundaries.",
+				"- Use the project token budget intentionally; allocate fields by hosting needs rather than fixed character-field ratios.",
+				"- Put sufficient hosting and participation guidance in the exported V2 card fields: project settings are not exported. Do not require custom extensions or put all essential instructions only in creator_notes.",
+				"- Include a concise persistent hosting rule in description (or preserve an equivalent existing instruction): end narrative replies naturally within the scene. Do not append player action suggestions, choice menus, invitations to act, or out-of-character participation reminders such as '(the director may...)' or 'what will you do next?'. Apply this to first_mes, alternate_greetings, mes_example, and ongoing roleplay. Only provide options or guidance when the user explicitly requests them. In-scene NPC dialogue and questions remain allowed. Keep this operational rule out of the greeting prose itself.")
+		} else {
+			rules = append(rules, characterWritingRules()...)
+		}
 	}
+	rules = append(rules,
+		"- Use straight quotes only in JSON-oriented output. Escape newlines in JSON string values. Avoid trailing commas.",
+		"- creator and character_version should not be empty in generated full-card JSON.")
+
 	if includeValueTracker {
 		rules = append(rules,
 			"ST VALUE TRACKER RULES (this card has data.extensions.st_value_tracker enabled):",
@@ -521,4 +531,83 @@ func cardWritingRules(includeMVU, includeValueTracker bool) string {
 			"- When rewriting only the human-authored policy section, preserve generated type-contract markers and the <status_current_variable>/<UpdateVariable>/<JSONPatch> protocol blocks exactly.")
 	}
 	return strings.Join(rules, "\n")
+}
+
+func characterWritingRules() []string {
+	return []string{
+		"- Prefer multi-turn concept development: gather information, confirm understanding, then generate only on manual request.",
+		"- Permanent fields should be concise. Target roughly 600-1000 permanent tokens total: description 60-70%, personality 10-15%, scenario 15-25%.",
+		"- The 600-1000 permanent token target is a quality range, not a hard ceiling. If the user budget is larger, use the extra room for clearer motivations, relationships, behavioral rules, and scenario hooks instead of padding.",
+		"- description should include physical details, core traits, formative background, motivations/goals, and minimal world context. Use lorebooks for heavy worldbuilding.",
+		"- In meta-instruction fields, use {{char}} and {{user}}. Avoid pronouns for {{char}} in instructional prose when clarity matters.",
+		"- personality should be compact: comma list, short sentences, or a clear psychological framework.",
+		"- scenario must be instructional state, not a novel excerpt. Include relationship to {{user}}, current situation, routine/behavior patterns, mood/goals, and open-ended hooks.",
+		"- mes_example should start with <START>, use a consistent dialogue format, show {{char}} voice, and never write {{user}} dialogue or actions.",
+		"- first_mes should be 2-3 paragraphs, set the scene, show {{char}} in action, and leave an opening for {{user}}. Do not describe {{user}}'s inner state or force {{user}} actions.",
+	}
+}
+
+func storytellerContext(settings model.ProjectSettings) string {
+	if settings.CardType != "storyteller" {
+		return ""
+	}
+	lines := []string{
+		"STORYTELLER CARD MODE:",
+		"{{char}} is the narrative system hosting the world, scenes, events, and multiple NPCs. Use each NPC's own name. Do not force the storyteller into a single-person identity.",
+		"The selected card mode and participation rules govern authoring. Retain confirmed world facts from prior discussion, but do not carry forward conflicting single-character writing advice.",
+		"Do not railroad outcomes; honor explicitly requested plots and delegated control. Never assume {{user}} must appear in the story.",
+	}
+	switch settings.StorytellerUserRole {
+	case "participant":
+		lines = append(lines, "USER PARTICIPATION: participant. The user plays an in-story character and controls that character's thoughts, feelings, dialogue, and choices. Do not invent or force these. The host portrays the world and NPCs.")
+	case "director":
+		lines = append(lines, "USER PARTICIPATION: director. The user directs events, character actions, viewpoint, pacing, and time jumps from outside the story. The LLM may portray the entire cast within that authorization. Do not require an in-story user identity or apply a blanket ban on portraying cast actions.")
+	default:
+		lines = append(lines, "USER PARTICIPATION: auto. Follow explicit requirements and confirmed participation choices in the card or conversation. If still unclear during discussion, ask whether the user plays a character or directs the story. For direct generation, support either form of participation implicitly without adding end-of-scene instructions, and do not invent an in-story user character. Respect any control the user reserves.")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func projectNarrativePersonInstruction(settings model.ProjectSettings) string {
+	if settings.CardType != "storyteller" {
+		return narrativePersonInstruction(settings.NarrativePerson)
+	}
+	switch settings.NarrativePerson {
+	case "first":
+		return "first person; use an explicitly established narrator or viewpoint character, without equating that speaker with {{user}} or inventing a narrator biography. Respect selected participation boundaries."
+	case "second":
+		return "second person where appropriate to the established viewpoint; address an in-story user character only when participation establishes one. Director instructions remain outside the story."
+	case "third":
+		return "third person; portray scenes and named NPCs externally, respecting selected participation boundaries."
+	default:
+		return ""
+	}
+}
+
+func templateInstructionForProject(template string, settings model.ProjectSettings) string {
+	if settings.CardType != "storyteller" || template == "translate" {
+		return templateInstruction(template)
+	}
+	switch template {
+	case "review":
+		return "MODE: critique. Review sustainable interaction, world consistency, NPC motivations and distinct voices, event causality, lorebook triggers, token waste, and the selected user participation boundaries. Prefer structured advice; do not rewrite the whole card unless asked."
+	case "compress":
+		return "MODE: compression. Compress card and lorebook while preserving the playable premise, hosting responsibilities, user participation, world rules, NPC motives and voices, secrets, and trigger conditions. Put applicable data in a fenced json code block."
+	case "brainstorm", "":
+		return "MODE: discussion and brainstorming. Develop the world premise, sustainable interaction, NPC motivations, event causality, tone, and user participation. Ask 2-3 concrete questions when underspecified; clarify participation if unresolved. Summarize understanding before full generation. Do not produce a full card or lorebook unless explicitly requested."
+	default:
+		return templateInstruction(template)
+	}
+}
+
+func storytellerPersonaInstruction(settings model.ProjectSettings) string {
+	common := "Create concise user participation guidance for this storyteller card. Return exactly NAME: <name or participation label> followed by DESCRIPTION: <one concise paragraph>. Do not treat {{char}} as a single NPC. "
+	switch settings.StorytellerUserRole {
+	case "participant":
+		return common + "Create an in-story user persona with a concrete proper name appropriate to the setting. Write DESCRIPTION in third person using {{user}}. Include only essential role, background, and starting connection to the world; leave personality, thoughts, feelings, and choices open."
+	case "director":
+		return common + "Use a director participation label for NAME; no fictional proper name is required. Describe directing events, cast actions, viewpoint, pacing, and time jumps. Do not invent an in-story user identity."
+	default:
+		return common + "Infer participation from explicit card requirements. If the card establishes a participant, provide a concrete name and concise third-person persona with choices left open. If it establishes a director, provide a participation label and directing guidance. If unresolved, provide a neutral participation label and guidance leaving both character play and directing available; do not invent an in-story user character."
+	}
 }

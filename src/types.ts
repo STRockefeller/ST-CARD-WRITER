@@ -16,6 +16,8 @@ export interface CardProject {
 }
 
 export interface ProjectSettings {
+  cardType: 'character' | 'storyteller';
+  storytellerUserRole: 'auto' | 'participant' | 'director';
   embedLorebook: boolean;
   includeSystemPromptTokens: boolean;
   includePostHistoryTokens: boolean;

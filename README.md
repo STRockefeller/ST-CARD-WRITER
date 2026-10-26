@@ -7,6 +7,7 @@ A local-first web app for creating, editing, reviewing, translating, and exporti
 ## Highlights
 
 - Create and edit SillyTavern V2 character cards.
+- Choose a single-character or Storyteller writing mode in creative preferences. Storyteller supports in-story roleplay, directing the cast and plot, or inferring participation from your requirements. The mode applies throughout AI assistance; exported cards keep the standard V2 format.
 - Create standalone lorebooks or embed them as `data.character_book`.
 - Import V2/V3/legacy SillyTavern JSON cards and PNG cards containing `chara` metadata.
 - Attach PNG, JPEG, WebP, GIF, or BMP artwork, adjust the 2:3 crop, and export a PNG character card.

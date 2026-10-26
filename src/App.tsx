@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, Brain, CheckCircle2, ChevronDown, Clipboard, Database, Download, FileJson, Image, ImageUp, Languages, PanelLeftClose, PanelLeftOpen, Plus, Save, Settings, Sparkles, Trash2, UserRound, WandSparkles, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from './api';
-import type { AppSettings, CardProject, CharacterBook, CharacterCardV2, LorebookEntry, ValueTrackerSchema } from './types';
+import type { AppSettings, CardProject, CharacterBook, CharacterCardV2, LorebookEntry, ProjectSettings, ValueTrackerSchema } from './types';
 import i18n from './i18n';
 
 const brainstormTemplates = ['brainstorm', 'revise_card', 'generate_card', 'generate_lorebook', 'generate_mvu', 'field_rewrite'];
@@ -1819,7 +1819,7 @@ function LLMPanel(props: {
     const target = retainPercent === undefined
       ? '請自行判斷合適的壓縮幅度，不指定保留比例。'
       : `請將壓縮後的自然語言文字總量控制在目前原文的 ${retainPercent}% 左右（約減少 ${100 - retainPercent}%），不是減少 ${retainPercent}%。以目前角色卡與 lorebook 的自然語言文字為基準，不將 JSON 結構、欄位名稱或程式碼計入文字量。`;
-    runTask('compress', `請壓縮目前角色卡與 lorebook。${target}\n保留可玩性、角色核心、關鍵設定、秘密、觸發條件與獨特語氣；優先刪除冗詞、重複敘述並精簡句子。保護巨集、變數名稱與程式碼，不要為了湊比例破壞必要規則。`);
+    runTask('compress', `請壓縮目前角色卡與 lorebook。${target}\n保留可玩性、卡片核心、關鍵設定、秘密、觸發條件與獨特語氣；優先刪除冗詞、重複敘述並精簡句子。保護巨集、變數名稱與程式碼，不要為了湊比例破壞必要規則。`);
   };
   return (
     <section className="llm-layout">
@@ -1847,7 +1847,7 @@ function LLMPanel(props: {
                 <Sparkles size={16} /> {props.running ? '...' : t('sendDiscussion')}
               </button>
               <button onClick={() => runTask('generate_card', buildGuidedTaskPrompt('generate_card', props.input))} disabled={props.running}>
-                <Sparkles size={16} /> {t('templateGenerateCard')}
+                <Sparkles size={16} /> {t(props.project.settings.cardType === 'storyteller' ? 'templateGenerateStoryteller' : 'templateGenerateCard')}
               </button>
               <button onClick={() => runTask('generate_lorebook', buildGuidedTaskPrompt('generate_lorebook', props.input))} disabled={props.running}>
                 <BookOpen size={16} /> {t('templateGenerateLorebook')}
@@ -1885,7 +1885,7 @@ function LLMPanel(props: {
             <label className="field">
               <span>{t('task')}</span>
               <select value={props.template} onChange={(event) => props.setTemplate(event.target.value)}>
-                {props.templates.map((template) => <option value={template} key={template}>{t(templateLabels[template])}</option>)}
+                {props.templates.map((template) => <option value={template} key={template}>{t(template === 'generate_card' && props.project.settings.cardType === 'storyteller' ? 'templateGenerateStoryteller' : templateLabels[template])}</option>)}
               </select>
             </label>
             {props.template === 'review' && (
@@ -2254,7 +2254,7 @@ function buildFieldAIPrompt(target: FieldTarget, currentValue: string, mode: 'di
     '你必須參考完整角色卡、lorebook、創作偏好、token 預算與寫卡技巧，但輸出不得包含整份 JSON。',
     '直接輸出單一 fenced code block，code block 內只放此欄位應替換的新內容。',
     '不要說明策略；不要改寫其他欄位；不要包 JSON；不要加入欄位名稱。',
-    direction ? `使用者改寫方向：${direction}` : '使用者改寫方向：請在不改變角色核心的前提下改善此欄位。',
+    direction ? `使用者改寫方向：${direction}` : '使用者改寫方向：請在不改變卡片核心的前提下改善此欄位。',
     '',
     '目前欄位內容：',
     currentValue || '(empty)',
@@ -2306,6 +2306,32 @@ function stripFieldFence(value: string) {
   return value.replace(/^```[a-zA-Z0-9_-]*\n?/, '').replace(/\n?```$/, '').trim();
 }
 
+function CardModeSettings({ project, updateDraft }: {
+  project: CardProject;
+  updateDraft: (updater: (project: CardProject) => void) => void;
+}) {
+  const { t } = useTranslation();
+  return <>
+    <label className="field">
+      <span>{t('cardType')}</span>
+      <select value={project.settings.cardType ?? 'character'} onChange={(event) => updateDraft((p) => { p.settings.cardType = event.target.value as ProjectSettings['cardType']; })}>
+        <option value="character">{t('cardTypeCharacter')}</option>
+        <option value="storyteller">{t('cardTypeStoryteller')}</option>
+      </select>
+      <small>{t('cardTypeHint')}</small>
+    </label>
+    {project.settings.cardType === 'storyteller' && <label className="field">
+      <span>{t('storytellerUserRole')}</span>
+      <select value={project.settings.storytellerUserRole ?? 'auto'} onChange={(event) => updateDraft((p) => { p.settings.storytellerUserRole = event.target.value as ProjectSettings['storytellerUserRole']; })}>
+        <option value="auto">{t('storytellerRoleAuto')}</option>
+        <option value="participant">{t('storytellerRoleParticipant')}</option>
+        <option value="director">{t('storytellerRoleDirector')}</option>
+      </select>
+      <small>{t('storytellerRoleHint')}</small>
+    </label>}
+  </>;
+}
+
 function SettingsPanel({
   settings,
   project,
@@ -2324,6 +2350,7 @@ function SettingsPanel({
     <section className="stack settings-panel">
       <section className="settings-group">
         <h2>{t('creativePreferences')}</h2>
+        <CardModeSettings project={project} updateDraft={updateDraft} />
         <label className="field">
           <span>{t('writingStyle')}</span>
           <select value={project.settings.writingStyle ?? ''} onChange={(event) => updateDraft((p) => (p.settings.writingStyle = event.target.value))}>
@@ -2406,6 +2433,7 @@ function ProjectSettingsPanel({
     <section className="stack settings-panel">
       <section className="settings-group">
         <h2>{t('creativePreferences')}</h2>
+        <CardModeSettings project={project} updateDraft={updateDraft} />
         <label className="field">
           <span>{t('writingStyle')}</span>
           <select value={project.settings.writingStyle ?? ''} onChange={(event) => updateDraft((p) => (p.settings.writingStyle = event.target.value))}>

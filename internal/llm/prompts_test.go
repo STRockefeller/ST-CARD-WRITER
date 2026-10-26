@@ -162,3 +162,150 @@ func TestEnabledFeaturePromptsIncludeTheirContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestStorytellerPromptModes(t *testing.T) {
+	for _, role := range []string{"auto", "participant", "director"} {
+		for _, template := range []string{"brainstorm", "generate_card", "revise_card", "field_rewrite", "generate_lorebook", "review", "compress", "generate_mvu", "mvu"} {
+			t.Run(role+"/"+template, func(t *testing.T) {
+				project := model.NewProject("Inn with multiple NPCs")
+				project.Settings.CardType = "storyteller"
+				project.Settings.StorytellerUserRole = role
+				project.Settings.NarrativePerson = "first"
+				project.Card.Data.Description = "An innkeeper and a courier disagree over a sealed letter."
+				prompt := BuildPrompt(TemplateRequest{Template: template, Project: project})
+				for _, required := range []string{"STORYTELLER CARD MODE:", "USER PARTICIPATION: " + role, "each NPC's own name", "hosting responsibilities", "<START>", "end narrative replies naturally within the scene", "Only provide options or guidance when the user explicitly requests them", "Keep this operational rule out of the greeting prose itself"} {
+					if !strings.Contains(prompt, required) {
+						t.Fatalf("missing %q", required)
+					}
+				}
+				for _, forbidden := range []string{"description should include physical details", "description 60-70%", "personality should be compact", "first_mes should be 2-3 paragraphs", "show {{char}} voice", "I/me for {{char}}", "never write {{user}} dialogue or actions", "character action or director instructions", "leave both entry points open"} {
+					if strings.Contains(prompt, forbidden) {
+						t.Fatalf("single-character rule leaked: %q", forbidden)
+					}
+				}
+				if template != "mvu" && !strings.Contains(prompt, "sealed letter") {
+					t.Fatal("lost card context")
+				}
+				switch role {
+				case "participant":
+					if !strings.Contains(prompt, "Do not invent or force these") {
+						t.Fatal("missing participant control boundary")
+					}
+				case "director":
+					if !strings.Contains(prompt, "portray the entire cast") {
+						t.Fatal("missing director authorization")
+					}
+				case "auto":
+					if !strings.Contains(prompt, "confirmed participation choices") || !strings.Contains(prompt, "support either form of participation implicitly") {
+						t.Fatal("missing auto participation behavior")
+					}
+				}
+				if template == "field_rewrite" && !strings.Contains(prompt, "Do not output JSON, a field name") {
+					t.Fatal("lost field output contract")
+				}
+				if template == "generate_card" && !strings.Contains(prompt, "Do not output or modify character_book") {
+					t.Fatal("lost card-only contract")
+				}
+				if template == "generate_mvu" && !strings.Contains(prompt, "MVU AUTHORING RULES") {
+					t.Fatal("lost MVU protocol")
+				}
+			})
+		}
+	}
+}
+
+func TestCharacterRulesRemainDefault(t *testing.T) {
+	project := model.NewProject("Character")
+	baseline := BuildPrompt(TemplateRequest{Template: "generate_card", Project: project})
+	project.Settings.CardType = ""
+	project.Settings.StorytellerUserRole = "director"
+	legacy := BuildPrompt(TemplateRequest{Template: "generate_card", Project: project})
+	if baseline != legacy || !strings.Contains(baseline, "description should include physical details") || strings.Contains(baseline, "STORYTELLER CARD MODE") {
+		t.Fatal("default character behavior changed")
+	}
+}
+
+func TestStorytellerTranslationIsModeIndependent(t *testing.T) {
+	project := model.NewProject("Inn")
+	baseline := BuildPrompt(TemplateRequest{Template: "translate", Project: project})
+	project.Settings.CardType = "storyteller"
+	for _, role := range []string{"auto", "participant", "director"} {
+		project.Settings.StorytellerUserRole = role
+		project.Settings.NarrativePerson = "first"
+		if prompt := BuildPrompt(TemplateRequest{Template: "translate", Project: project}); prompt != baseline {
+			t.Fatal("card mode changed translation instructions")
+		}
+	}
+}
+
+func TestStorytellerQuickTools(t *testing.T) {
+	for _, role := range []string{"auto", "participant", "director"} {
+		project := model.NewProject("Inn")
+		project.Settings.CardType = "storyteller"
+		project.Settings.StorytellerUserRole = role
+		project.Settings.NarrativePerson = "second"
+		for _, tool := range []string{"user_persona", "cover_prompt"} {
+			prompt := BuildQuickToolPrompt(tool, "en", project)
+			if !strings.Contains(prompt, "USER PARTICIPATION: "+role) {
+				t.Fatal("quick tool lost participation")
+			}
+			if strings.Contains(prompt, "Always provide a concrete proper name") || strings.Contains(prompt, "card character as {{char}}") {
+				t.Fatal("single character persona assumptions leaked")
+			}
+			if tool == "user_persona" && (!strings.Contains(prompt, "NAME:") || !strings.Contains(prompt, "DESCRIPTION:")) {
+				t.Fatal("lost persona format")
+			}
+			if tool == "user_persona" && role == "director" && !strings.Contains(prompt, "no fictional proper name is required") {
+				t.Fatal("director persona forced to have name")
+			}
+			if tool == "cover_prompt" && !strings.Contains(prompt, "BOORU_TAGS:") {
+				t.Fatal("lost cover format")
+			}
+		}
+	}
+}
+
+func TestStorytellerKeepsExtensionProtocols(t *testing.T) {
+	project := model.NewProject("Inn")
+	project.Settings.CardType = "storyteller"
+	project.Card.Data.Extensions["st_value_tracker"] = map[string]any{"schema": map[string]any{}}
+	project.Lorebook.Entries = []model.LorebookEntry{{Comment: "[initvar]", Enabled: true, Content: `{"time":1}`}}
+	prompt := BuildPrompt(TemplateRequest{Template: "generate_card", Project: project})
+	for _, required := range []string{"MVU AUTHORING RULES", "ST VALUE TRACKER RULES", "Field IDs are immutable", "<JSONPatch>"} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("missing %q", required)
+		}
+	}
+}
+
+func TestStorytellerAutoRetainsConfirmedDiscussion(t *testing.T) {
+	project := model.NewProject("Inn")
+	project.Settings.CardType = "storyteller"
+	prompt := BuildPrompt(TemplateRequest{
+		Template: "generate_card", Project: project,
+		PriorMessages: []model.LLMMessage{{UserInput: "I direct the entire cast from outside the story.", Response: "Confirmed: the innkeeper and courier compete for the letter."}},
+	})
+	for _, required := range []string{"confirmed participation choices", "I direct the entire cast from outside the story.", "innkeeper and courier compete", "do not carry forward conflicting single-character writing advice"} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("missing %q", required)
+		}
+	}
+}
+
+func TestStorytellerNarrativePersonsRespectParticipation(t *testing.T) {
+	project := model.NewProject("Inn")
+	project.Settings.CardType = "storyteller"
+	project.Settings.StorytellerUserRole = "director"
+	for _, person := range []string{"first", "second", "third"} {
+		project.Settings.NarrativePerson = person
+		prompt := BuildPrompt(TemplateRequest{Template: "generate_card", Project: project})
+		if !strings.Contains(prompt, "Narrative person: "+map[string]string{"first": "first person", "second": "second person", "third": "third person"}[person]) {
+			t.Fatal("lost selected person")
+		}
+		for _, forbidden := range []string{"I/me for {{char}}", "address {{user}} as you", "avoid omniscient claims about {{user}}"} {
+			if strings.Contains(prompt, forbidden) {
+				t.Fatalf("single-character person rule leaked: %s", forbidden)
+			}
+		}
+	}
+}

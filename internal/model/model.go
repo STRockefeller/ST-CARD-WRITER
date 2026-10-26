@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Project struct {
 	ID           string          `json:"id"`
@@ -24,6 +27,8 @@ type ImageCrop struct {
 }
 
 type ProjectSettings struct {
+	CardType                  string `json:"cardType"`
+	StorytellerUserRole       string `json:"storytellerUserRole"`
 	EmbedLorebook             bool   `json:"embedLorebook"`
 	IncludeSystemPromptTokens bool   `json:"includeSystemPromptTokens"`
 	IncludePostHistoryTokens  bool   `json:"includePostHistoryTokens"`
@@ -33,6 +38,25 @@ type ProjectSettings struct {
 	WritingStyle              string `json:"writingStyle"`
 	NarrativePerson           string `json:"narrativePerson"`
 	Worldview                 string `json:"worldview"`
+}
+
+// UnmarshalJSON supplies defaults for projects saved before card modes existed.
+func (settings *ProjectSettings) UnmarshalJSON(data []byte) error {
+	type plain ProjectSettings
+	value := plain{CardType: "character", StorytellerUserRole: "auto"}
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	if value.CardType != "storyteller" {
+		value.CardType = "character"
+	}
+	switch value.StorytellerUserRole {
+	case "participant", "director":
+	default:
+		value.StorytellerUserRole = "auto"
+	}
+	*settings = ProjectSettings(value)
+	return nil
 }
 
 type Card struct {
@@ -152,6 +176,8 @@ func NewProject(title string) Project {
 			Extensions:  map[string]any{},
 		},
 		Settings: ProjectSettings{
+			CardType:                  "character",
+			StorytellerUserRole:       "auto",
 			EmbedLorebook:             true,
 			IncludeSystemPromptTokens: false,
 			IncludePostHistoryTokens:  false,
