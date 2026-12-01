@@ -2429,6 +2429,7 @@ function ProjectSettingsPanel({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(settings);
   useEffect(() => setDraft(settings), [settings]);
+  const testConnection = useMutation({ mutationFn: () => api.testLLM(draft) });
   return (
     <section className="stack settings-panel">
       <section className="settings-group">
@@ -2476,7 +2477,10 @@ function ProjectSettingsPanel({
             value={draft.llmProvider ?? 'deepseek'}
             onChange={(event) => {
               const provider = event.target.value as AppSettings['llmProvider'];
-              setDraft({ ...draft, llmProvider: provider, llmModel: providerDefaults[provider], llmBaseUrl: provider === 'custom' ? draft.llmBaseUrl : '' });
+              const profiles = { ...draft.llmProfiles, [draft.llmProvider]: { apiKey: draft.llmApiKey, model: draft.llmModel, baseUrl: draft.llmBaseUrl } };
+              const next = profiles[provider];
+              setDraft({ ...draft, llmProfiles: profiles, llmProvider: provider, llmApiKey: next?.apiKey ?? '', llmModel: next?.model ?? providerDefaults[provider], llmBaseUrl: next?.baseUrl ?? '' });
+              testConnection.reset();
             }}
           >
             <option value="deepseek">DeepSeek</option>
@@ -2507,6 +2511,9 @@ function ProjectSettingsPanel({
             <option value="en">English</option>
           </select>
         </label>
+        <button className="inline" disabled={testConnection.isLoading} onClick={() => testConnection.mutate()}>{t(testConnection.isLoading ? 'testingConnection' : 'testConnection')}</button>
+        {testConnection.isSuccess && <p role="status">{t('connectionSuccess')} ({testConnection.data.elapsedMs} ms)</p>}
+        {testConnection.isError && <p role="alert">{t('connectionFailed')}: {(testConnection.error as Error).message}</p>}
         <button className="primary inline" onClick={() => save(draft)}><Save size={16} /> {t('save')}</button>
       </section>
     </section>

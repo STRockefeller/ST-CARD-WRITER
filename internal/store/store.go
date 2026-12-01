@@ -147,7 +147,7 @@ func (s *Store) GetSettings() (model.AppSettings, error) {
 	if settings.LLMProvider == "" {
 		settings.LLMProvider = "deepseek"
 	}
-	if settings.LLMAPIKey == "" {
+	if settings.LLMAPIKey == "" && settings.LLMProvider == "deepseek" {
 		settings.LLMAPIKey = settings.DeepSeekAPIKey
 	}
 	if settings.LLMModel == "" {
@@ -159,6 +159,13 @@ func (s *Store) GetSettings() (model.AppSettings, error) {
 	if settings.PromptLocale == "" {
 		settings.PromptLocale = "zh-TW"
 	}
+	if settings.LLMProfiles == nil {
+		settings.LLMProfiles = map[string]model.LLMProfile{}
+	}
+	if _, exists := settings.LLMProfiles["deepseek"]; !exists && settings.DeepSeekAPIKey != "" {
+		settings.LLMProfiles["deepseek"] = model.LLMProfile{APIKey: settings.DeepSeekAPIKey, Model: settings.DeepSeekModel}
+	}
+	settings.LLMProfiles[settings.LLMProvider] = model.LLMProfile{APIKey: settings.LLMAPIKey, Model: settings.LLMModel, BaseURL: settings.LLMBaseURL}
 	return settings, nil
 }
 
@@ -182,6 +189,10 @@ func (s *Store) SaveSettings(settings model.AppSettings) error {
 	if settings.PromptLocale == "" {
 		settings.PromptLocale = "zh-TW"
 	}
+	if settings.LLMProfiles == nil {
+		settings.LLMProfiles = map[string]model.LLMProfile{}
+	}
+	settings.LLMProfiles[settings.LLMProvider] = model.LLMProfile{APIKey: settings.LLMAPIKey, Model: settings.LLMModel, BaseURL: settings.LLMBaseURL}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err

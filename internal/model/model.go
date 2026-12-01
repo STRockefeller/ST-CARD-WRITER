@@ -145,15 +145,22 @@ type Snapshot struct {
 	CreatedAt time.Time     `json:"createdAt"`
 }
 
+type LLMProfile struct {
+	APIKey  string `json:"apiKey"`
+	Model   string `json:"model"`
+	BaseURL string `json:"baseUrl,omitempty"`
+}
+
 type AppSettings struct {
-	DeepSeekAPIKey string `json:"deepseekApiKey,omitempty"`
-	DeepSeekModel  string `json:"deepseekModel"`
-	LLMProvider    string `json:"llmProvider"`
-	LLMAPIKey      string `json:"llmApiKey,omitempty"`
-	LLMModel       string `json:"llmModel"`
-	LLMBaseURL     string `json:"llmBaseUrl,omitempty"`
-	UILocale       string `json:"uiLocale"`
-	PromptLocale   string `json:"promptLocale"`
+	LLMProfiles    map[string]LLMProfile `json:"llmProfiles,omitempty"`
+	DeepSeekAPIKey string                `json:"deepseekApiKey,omitempty"`
+	DeepSeekModel  string                `json:"deepseekModel"`
+	LLMProvider    string                `json:"llmProvider"`
+	LLMAPIKey      string                `json:"llmApiKey,omitempty"`
+	LLMModel       string                `json:"llmModel"`
+	LLMBaseURL     string                `json:"llmBaseUrl,omitempty"`
+	UILocale       string                `json:"uiLocale"`
+	PromptLocale   string                `json:"promptLocale"`
 }
 
 func NewProject(title string) Project {

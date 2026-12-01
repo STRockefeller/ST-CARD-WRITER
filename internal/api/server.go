@@ -33,6 +33,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/settings", s.settings)
 	mux.HandleFunc("/api/import", s.importCard)
 	mux.HandleFunc("/api/llm", s.llm)
+	mux.HandleFunc("/api/llm/test", s.testLLM)
 	mux.HandleFunc("/api/llm/quick-tool", s.quickTool)
 	return withCORS(mux)
 }
@@ -212,8 +213,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err, http.StatusInternalServerError)
 			return
 		}
-		settings.DeepSeekAPIKey = mask(settings.DeepSeekAPIKey)
-		settings.LLMAPIKey = mask(settings.LLMAPIKey)
+		maskSettings(&settings)
 		writeJSON(w, settings)
 	case http.MethodPut:
 		current, _ := s.store.GetSettings()
@@ -222,22 +222,68 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err, http.StatusBadRequest)
 			return
 		}
-		if incoming.DeepSeekAPIKey == "" || strings.Contains(incoming.DeepSeekAPIKey, "****") {
-			incoming.DeepSeekAPIKey = current.DeepSeekAPIKey
-		}
-		if incoming.LLMAPIKey == "" || strings.Contains(incoming.LLMAPIKey, "****") {
-			incoming.LLMAPIKey = current.LLMAPIKey
-		}
+		resolveSettingsKeys(&incoming, current)
 		if err := s.store.SaveSettings(incoming); err != nil {
 			writeError(w, err, http.StatusInternalServerError)
 			return
 		}
-		incoming.DeepSeekAPIKey = mask(incoming.DeepSeekAPIKey)
-		incoming.LLMAPIKey = mask(incoming.LLMAPIKey)
+		maskSettings(&incoming)
 		writeJSON(w, incoming)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+func maskSettings(settings *model.AppSettings) {
+	settings.DeepSeekAPIKey = mask(settings.DeepSeekAPIKey)
+	settings.LLMAPIKey = mask(settings.LLMAPIKey)
+	for provider, profile := range settings.LLMProfiles {
+		profile.APIKey = mask(profile.APIKey)
+		settings.LLMProfiles[provider] = profile
+	}
+}
+
+func resolveSettingsKeys(incoming *model.AppSettings, current model.AppSettings) {
+	for provider, profile := range incoming.LLMProfiles {
+		if strings.Contains(profile.APIKey, "****") {
+			profile.APIKey = current.LLMProfiles[provider].APIKey
+		}
+		incoming.LLMProfiles[provider] = profile
+	}
+	if strings.Contains(incoming.LLMAPIKey, "****") {
+		incoming.LLMAPIKey = current.LLMProfiles[incoming.LLMProvider].APIKey
+		if incoming.LLMProvider == current.LLMProvider {
+			incoming.LLMAPIKey = current.LLMAPIKey
+		}
+	}
+	if strings.Contains(incoming.DeepSeekAPIKey, "****") {
+		incoming.DeepSeekAPIKey = current.DeepSeekAPIKey
+	}
+}
+
+func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var incoming model.AppSettings
+	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
+		writeError(w, err, http.StatusBadRequest)
+		return
+	}
+	current, err := s.store.GetSettings()
+	if err != nil {
+		writeError(w, err, http.StatusInternalServerError)
+		return
+	}
+	resolveSettingsKeys(&incoming, current)
+	started := time.Now()
+	_, err = llmClient(incoming).Complete("Connection test. Reply with OK only.")
+	if err != nil {
+		writeError(w, err, http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "elapsedMs": time.Since(started).Milliseconds()})
 }
 
 func (s *Server) importCard(w http.ResponseWriter, r *http.Request) {

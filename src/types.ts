@@ -135,6 +135,7 @@ export interface Snapshot {
 }
 
 export interface AppSettings {
+  llmProfiles?: Partial<Record<AppSettings['llmProvider'], { apiKey: string; model: string; baseUrl?: string }>>;
   deepseekApiKey?: string;
   deepseekModel?: string;
   llmProvider: 'deepseek' | 'openai' | 'openrouter' | 'anthropic' | 'gemini' | 'custom';

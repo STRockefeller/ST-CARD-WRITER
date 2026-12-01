@@ -28,6 +28,7 @@ export const api = {
   exportCard: (projectId: string) =>
     request<CharacterCardV2>(`/api/projects/${projectId}/export`, { method: 'POST' }),
   tokens: (projectId: string) => request<TokenBudget>(`/api/projects/${projectId}/tokens`),
+  testLLM: (settings: AppSettings) => request<{ ok: boolean; elapsedMs: number }>('/api/llm/test', { method: 'POST', body: JSON.stringify(settings) }),
   getSettings: () => request<AppSettings>('/api/settings'),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(settings) }),

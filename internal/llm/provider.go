@@ -24,6 +24,17 @@ type Client struct {
 }
 
 func (c Client) Complete(prompt string) (string, error) {
+	switch c.Provider {
+	case "", "deepseek", "openai", "openrouter", "anthropic", "gemini", "custom":
+	default:
+		return "", fmt.Errorf("unsupported LLM provider: %s", c.Provider)
+	}
+	if strings.TrimSpace(c.Model) == "" {
+		return "", errors.New("missing model")
+	}
+	if c.Provider == "custom" && strings.TrimSpace(c.BaseURL) == "" {
+		return "", errors.New("missing custom API URL")
+	}
 	if strings.TrimSpace(c.APIKey) == "" && c.Provider != "custom" {
 		return "", fmt.Errorf("missing API key for %s", c.providerName())
 	}
@@ -56,6 +67,20 @@ func (c Client) completeOpenAICompatible(prompt string) (string, error) {
 			endpoint = "https://api.deepseek.com/chat/completions"
 		}
 	}
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errors.New("invalid API URL: use an http:// or https:// URL")
+	}
+	path := strings.TrimRight(parsed.Path, "/")
+	switch {
+	case path == "":
+		parsed.Path = "/v1/chat/completions"
+		parsed.RawPath = ""
+	case strings.HasSuffix(path, "/v1"):
+		parsed.Path = path + "/chat/completions"
+		parsed.RawPath = ""
+	}
+	endpoint = parsed.String()
 	body := map[string]any{
 		"model": c.Model,
 		"messages": []map[string]string{
