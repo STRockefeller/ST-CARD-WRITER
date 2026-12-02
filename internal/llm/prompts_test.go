@@ -225,6 +225,32 @@ func TestCharacterRulesRemainDefault(t *testing.T) {
 	}
 }
 
+func TestOpeningRulesFollowAuthoringMode(t *testing.T) {
+	for _, cardType := range []string{"character", "storyteller"} {
+		project := model.NewProject("Independent openings")
+		project.Settings.CardType = cardType
+		for _, template := range []string{"generate_card", "revise_card", "field_rewrite", "review", "compress", "translate"} {
+			t.Run(cardType+"/"+template, func(t *testing.T) {
+				prompt := BuildPrompt(TemplateRequest{Template: template, Project: project})
+				const heading = "OPENING WRITING RULES (first_mes and every alternate_greetings entry):"
+				if template == "translate" {
+					if strings.Contains(prompt, heading) {
+						t.Fatal("translation must not instruct rewriting openings")
+					}
+					return
+				}
+				if strings.Count(prompt, heading) != 1 || strings.Contains(prompt, "first_mes should be 2-3 paragraphs") {
+					t.Fatal("authoring needs one shared opening policy without a fixed paragraph limit")
+				}
+				const appearance = "Retain a complete, stable appearance description here"
+				if strings.Contains(prompt, appearance) != (cardType == "character") {
+					t.Fatal("persistent character appearance rule must respect card mode")
+				}
+			})
+		}
+	}
+}
+
 func TestStorytellerTranslationIsModeIndependent(t *testing.T) {
 	project := model.NewProject("Inn")
 	baseline := BuildPrompt(TemplateRequest{Template: "translate", Project: project})

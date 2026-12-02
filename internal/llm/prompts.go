@@ -504,6 +504,14 @@ func projectCardWritingRules(settings model.ProjectSettings, template string, in
 		} else {
 			rules = append(rules, characterWritingRules()...)
 		}
+		rules = append(rules,
+			"OPENING WRITING RULES (first_mes and every alternate_greetings entry):",
+			"- Each opening must stand alone for a player who has read neither the card settings nor any other greeting. Establish the location, immediate events, necessary background, relevant character identities and relationships, and why this encounter is happening. If the opening uses a different time or relationship stage, establish that starting point locally. Do not assume an in-story user identity unless established by the card's participation rules.",
+			"- Introduce relevant characters as a novel introduces a new arrival: weave recognizable appearance, clothing, manner, and first impressions into scene description, action, and dialogue. Use direct narration when useful; do not force unnatural explanatory dialogue. Follow the selected narrative viewpoint and reveal only what is appropriate to it.",
+			"- Repeat only the facts from description, personality, scenario, or lorebooks needed to understand this moment; dramatize them rather than copying profiles, trait lists, biographies, or world history. Keep durable definitions in their owning fields. Appearance may recur in openings; necessary overlap between different openings is acceptable because each is an independent entry point.",
+			"- Give necessary context before or when it affects understanding. Preserve secrets and suspense without withholding basic orientation or disclosing hidden lore merely to explain the scene. Leave a natural response opportunity through dialogue, unresolved events, or character behavior, within the selected user-control boundaries; do not require an out-of-character prompt or choice menu.",
+			"- Use enough prose for orientation and immersion, with no fixed paragraph count or padding. Review each opening on its own: can the player understand where they are observing or participating, what is happening, who is present and what they look like, the relevant relationships, and what can be responded to? Preserve this minimum context during compression as well.",
+		)
 	}
 	rules = append(rules,
 		"- Use straight quotes only in JSON-oriented output. Escape newlines in JSON string values. Avoid trailing commas.",
@@ -538,12 +546,12 @@ func characterWritingRules() []string {
 		"- Prefer multi-turn concept development: gather information, confirm understanding, then generate only on manual request.",
 		"- Permanent fields should be concise. Target roughly 600-1000 permanent tokens total: description 60-70%, personality 10-15%, scenario 15-25%.",
 		"- The 600-1000 permanent token target is a quality range, not a hard ceiling. If the user budget is larger, use the extra room for clearer motivations, relationships, behavioral rules, and scenario hooks instead of padding.",
-		"- description should include physical details, core traits, formative background, motivations/goals, and minimal world context. Use lorebooks for heavy worldbuilding.",
+		"- description should include physical details, core traits, formative background, motivations/goals, and minimal world context. Retain a complete, stable appearance description here as a persistent reference during long conversations, even when openings also depict appearance. Do not move the sole appearance reference into greetings or lorebooks. Use lorebooks for heavy worldbuilding.",
 		"- In meta-instruction fields, use {{char}} and {{user}}. Avoid pronouns for {{char}} in instructional prose when clarity matters.",
-		"- personality should be compact: comma list, short sentences, or a clear psychological framework.",
-		"- scenario must be instructional state, not a novel excerpt. Include relationship to {{user}}, current situation, routine/behavior patterns, mood/goals, and open-ended hooks.",
+		"- personality should be compact: comma list, short sentences, or a clear psychological framework. Expand behavioral tendencies here rather than repeating description's background or appearance.",
+		"- scenario must be instructional state, not a novel excerpt. Include relationship to {{user}}, current situation, routine/behavior patterns, mood/goals, and open-ended hooks. Define the reusable starting state without copying the opening scene or repeating the full biography, appearance, or personality profile.",
 		"- mes_example should start with <START>, use a consistent dialogue format, show {{char}} voice, and never write {{user}} dialogue or actions.",
-		"- first_mes should be 2-3 paragraphs, set the scene, show {{char}} in action, and leave an opening for {{user}}. Do not describe {{user}}'s inner state or force {{user}} actions.",
+		"- first_mes and alternate greetings show {{char}} in action and provide a concrete scene-specific impression of {{char}}'s appearance, consistent with description. Do not describe {{user}}'s inner state or force {{user}} actions.",
 	}
 }
 
