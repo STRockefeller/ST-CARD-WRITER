@@ -147,6 +147,19 @@ func (s *Server) exportProject(w http.ResponseWriter, id string) {
 		writeError(w, err, http.StatusNotFound)
 		return
 	}
+	for _, entry := range project.Lorebook.Entries {
+		comment := strings.ToLower(strings.TrimSpace(entry.Comment))
+		metadata, _ := entry.Extensions["st_card_writer"].(map[string]any)
+		// Imported MVU cards can use YAML; only editor-managed entries promise JSON.
+		if comment == "[initvar] initial variables (keep disabled)" || comment == "[initialvariables]" || metadata["kind"] == "mvu_initial_variables" {
+			var value map[string]any
+			if err := json.Unmarshal([]byte(entry.Content), &value); err != nil || value == nil {
+				writeError(w, fmt.Errorf("invalid MVU initial variables: %s (#%d); expected a JSON object", entry.Comment, entry.ID), http.StatusBadRequest)
+				return
+			}
+		}
+	}
+
 	card := project.Card
 	if card.Spec == "" {
 		card.Spec = "chara_card_v2"

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"st-card-writer/internal/model"
@@ -58,7 +59,7 @@ func TestProjectCardModePersistenceAndLegacyDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if loaded.Settings.CardType != "storyteller" || loaded.Settings.StorytellerUserRole != role || len(listed) != 1 || listed[0].Settings != loaded.Settings {
+		if loaded.Settings.CardType != "storyteller" || loaded.Settings.StorytellerUserRole != role || len(listed) != 1 || !reflect.DeepEqual(listed[0].Settings, loaded.Settings) {
 			t.Fatal("settings did not round trip")
 		}
 	}
@@ -86,5 +87,25 @@ func TestProjectCardModePersistenceAndLegacyDefaults(t *testing.T) {
 	}
 	if loaded.Settings.CardType != "character" || loaded.Settings.StorytellerUserRole != "auto" {
 		t.Fatal("legacy defaults not applied")
+	}
+}
+
+func TestMVUReferenceRemindersPersist(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	project := model.NewProject("MVU reminders")
+	project.Settings.MVUReferenceNotices = []map[string]any{{"location": "card.description", "before": "old reference", "after": "new reference", "selected": false}}
+	if err := db.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := db.GetProject(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(loaded.Settings.MVUReferenceNotices, project.Settings.MVUReferenceNotices) {
+		t.Fatal("MVU reminders did not round trip")
 	}
 }

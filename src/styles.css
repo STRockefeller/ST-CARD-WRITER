@@ -1171,3 +1171,9 @@ button:disabled {
     gap: 2px;
   }
 }
+
+.mvu-preview-backdrop { position: fixed; inset: 0; background: #0009; z-index: 1000; display: grid; place-items: center; padding: 24px; }
+.mvu-preview { background: var(--panel, #fff); color: var(--text, #20242c); border-radius: 12px; padding: 24px; width: min(1100px, 95vw); max-height: 90vh; overflow: auto; box-shadow: 0 20px 80px #0005; }
+.mvu-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mvu-diff pre, .mvu-diff textarea { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; min-height: 80px; width: 100%; }
+@media (max-width: 650px) { .mvu-diff { grid-template-columns: 1fr; } }

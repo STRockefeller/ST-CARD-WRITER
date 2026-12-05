@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from './api';
 import type { AppSettings, CardProject, CharacterBook, CharacterCardV2, LorebookEntry, ProjectSettings, ValueTrackerSchema } from './types';
 import i18n from './i18n';
+import { flattenMvuVariables, parseMvuValue, mvuPathParts, setMvuPath, deleteMvuPath, hasMvuPath, renameMvuValue, structuralChanges, scanReferences, applyReferences, projectFingerprint, type ReferenceChange } from './mvu';
 
 const brainstormTemplates = ['brainstorm', 'revise_card', 'generate_card', 'generate_lorebook', 'generate_mvu', 'field_rewrite'];
 const reviewTemplates = ['review', 'translate', 'compress', 'mvu'];
@@ -59,14 +60,20 @@ export function App() {
   const [llmTemplate, setLlmTemplate] = useState('brainstorm');
   const [conversationId, setConversationId] = useState('default');
   const [exportStatus, setExportStatus] = useState('');
+  const [mvuJsonPending, setMvuJsonPending] = useState(false);
+  const [mvuPreviewRevision, setMvuPreviewRevision] = useState(0);
   const [fieldTarget, setFieldTarget] = useState<FieldTarget | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [appError, setAppError] = useState('');
+  const [mvuPreview, setMvuPreview] = useState<{ base: string; next: CardProject; refs: ReferenceChange[]; save: boolean } | null>(null);
+  const [mvuNotices, setMvuNotices] = useState<ReferenceChange[]>([]);
   const [dismissedQueryError, setDismissedQueryError] = useState('');
   const [quickResult, setQuickResult] = useState<{ tool: 'user_persona' | 'cover_prompt'; response: string } | null>(null);
   const [quickCopied, setQuickCopied] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const activeProjectRef = useRef('');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
 
   const projectsQuery = useQuery({ queryKey: ['projects'], queryFn: api.listProjects });
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: api.getSettings });
@@ -80,13 +87,16 @@ export function App() {
   useEffect(() => {
     const project = projectsQuery.data?.find((item) => item.id === activeId) ?? null;
     const activeProjectChanged = activeProjectRef.current !== activeId;
-    if (activeProjectChanged) {
+    if (activeProjectChanged || (!draft && project)) {
       activeProjectRef.current = activeId;
       setDraft(project ? structuredClone(project) : null);
       setConversationId('default');
       setFieldTarget(null);
+      setMvuPreview(null);
+      setMvuNotices(project?.settings.mvuReferenceNotices ?? []);
+      setMvuJsonPending(false);
     }
-  }, [activeId, projectsQuery.data]);
+  }, [activeId, projectsQuery.data, draft]);
 
   useEffect(() => {
     if (settingsQuery.data?.uiLocale) {
@@ -188,34 +198,33 @@ export function App() {
   });
 
   const runLLM = useMutation({
-    mutationFn: (request?: LLMRunRequest) =>
-      api.runLLM(
-        draft!,
-        request?.conversationId ?? conversationId,
-        request?.template ?? llmTemplate,
-        settingsQuery.data?.promptLocale ?? 'zh-TW',
-        request?.input ?? llmInput,
-      ),
-    onSuccess(message, request) {
+    mutationFn: async (request?: LLMRunRequest) => {
+      const source = draft!;
+      const message = await api.runLLM(source, request?.conversationId ?? conversationId,
+        request?.template ?? llmTemplate, settingsQuery.data?.promptLocale ?? 'zh-TW', request?.input ?? llmInput);
+      return { message, sourceId: source.id, sourceFingerprint: projectFingerprint(source) };
+    },
+    onSuccess({ message, sourceId, sourceFingerprint }, request) {
       setAppError('');
       queryClient.setQueryData<CardProject[]>(['projects'], (projects) => projects?.map((project) => {
-        if (project.id !== draft?.id || project.llmHistory.some((item) => item.id === message.id)) return project;
+        if (project.id !== sourceId || project.llmHistory.some((item) => item.id === message.id)) return project;
         return { ...project, llmHistory: [message, ...project.llmHistory] };
       }));
-      setDraft((current) => {
-        if (!current) return current;
-        const next = structuredClone(current);
-        if (!next.llmHistory.some((item) => item.id === message.id)) {
-          next.llmHistory = [message, ...next.llmHistory];
-        }
-        if (request?.autoApplyFieldTarget) {
+      const latest = draftRef.current;
+      if (!latest || latest.id !== sourceId) return;
+      const current = structuredClone(latest);
+      if (!current.llmHistory.some(item => item.id === message.id)) current.llmHistory = [message, ...current.llmHistory];
+      setDraft(current);
+      if (request?.autoApplyFieldTarget) {
+        if (projectFingerprint(current) !== sourceFingerprint) { setAppError(t('mvuStaleAI')); return; }
+        try {
+          const next = structuredClone(current);
           const code = firstCodeBlock(message.response) ?? message.response;
           pushSnapshot(next, `Before AI rewrite ${request.autoApplyFieldTarget.label}`);
           applyFieldTarget(next, request.autoApplyFieldTarget, code);
-          saveProject.mutate(next);
-        }
-        return next;
-      });
+          stageDraft(current, next, true);
+        } catch (error) { setAppError(getErrorMessage(error)); }
+      }
     },
     onError(error) {
       setAppError(getErrorMessage(error));
@@ -235,23 +244,65 @@ export function App() {
     },
   });
 
-  const updateDraft = (updater: (project: CardProject) => void) => {
-    setDraft((current) => {
-      if (!current) return current;
-      const next = structuredClone(current);
-      updater(next);
-      next.updatedAt = new Date().toISOString();
-      return next;
-    });
+  const stageDraft = (current: CardProject, next: CardProject, save = false) => {
+    const initial = next.lorebook.entries.find(isMvuInitialEntry);
+    const previous = current.lorebook.entries.find(isMvuInitialEntry);
+    if (initial && initial.content !== previous?.content) {
+      const parsed = parseMvuVariablesForMigration(initial.content);
+      if (!parsed.value) throw new Error(`${initial.comment}: ${parsed.error}`);
+      const before = parseMvuVariablesForMigration(previous?.content ?? '{}');
+      const changes = structuralChanges(before.value ?? {}, parsed.value);
+      const oldRows = flattenMvuVariables(before.value ?? {});
+      const newRows = flattenMvuVariables(parsed.value);
+      const added = newRows.filter(n => !oldRows.some(o => o.path === n.path));
+      const types = oldRows.filter(o => newRows.some(n => n.path === o.path && n.type !== o.type));
+      if (previous && (changes.length || added.length || types.length)) {
+        setMvuPreview({ base: projectFingerprint(current), next, refs: scanReferences(next, changes), save });
+        return;
+      }
+    }
+    next.updatedAt = new Date().toISOString();
+    setDraft(next);
+    if (save) saveProject.mutate(next);
   };
-
+  const updateDraft = (updater: (project: CardProject) => void) => {
+    if (!draft) return;
+    const next = structuredClone(draft);
+    updater(next);
+    stageDraft(draft, next);
+  };
   const commitDraft = (updater: (project: CardProject) => void) => {
     if (!draft) return;
     const next = structuredClone(draft);
     updater(next);
-    next.updatedAt = new Date().toISOString();
-    setDraft(next);
-    saveProject.mutate(next);
+    stageDraft(draft, next, true);
+  };
+  const acceptMvuPreview = () => {
+    if (!draft || !mvuPreview) return;
+    if (projectFingerprint(draft) !== mvuPreview.base) {
+      setAppError(t('mvuStalePreview'));
+      setMvuPreview(null);
+      setMvuPreviewRevision(value => value + 1);
+      return;
+    }
+    try {
+      const next = structuredClone(mvuPreview.next);
+      applyReferences(next, mvuPreview.refs);
+      const initial = next.lorebook.entries.find(isMvuInitialEntry);
+      const rules = next.lorebook.entries.find(isMvuRulesEntry);
+      if (initial && rules) rules.content = syncMvuTypeContract(rules.content, initial.content);
+      next.llmHistory = draft.llmHistory;
+      next.updatedAt = new Date().toISOString();
+      pushSnapshot(next, 'Before MVU change');
+      next.snapshots[0] = { ...next.snapshots[0], card: structuredClone(draft.card), lorebook: structuredClone(draft.lorebook) };
+      const notices = [...mvuNotices, ...mvuPreview.refs.filter(r => !r.selected || r.after === r.before)];
+      next.settings.mvuReferenceNotices = notices;
+      setMvuNotices(notices);
+      setDraft(next);
+      if (mvuPreview.save) saveProject.mutate(next);
+      setMvuPreview(null);
+      setMvuPreviewRevision(value => value + 1);
+    } catch (error) { setAppError(getErrorMessage(error)); }
   };
 
   const settingsDraft = settingsQuery.data;
@@ -263,6 +314,10 @@ export function App() {
   const exportCard = async (mode: 'download' | 'copy' | 'png') => {
     if (!draft) return;
     try {
+      if (mvuJsonPending) throw new Error(t('mvuPendingJson'));
+      if (mvuPreview) throw new Error(t('mvuFinishPreview'));
+      validateProjectMvu(draft);
+      if (mvuNotices.length && !window.confirm(t('mvuExportWarning', { count: mvuNotices.length }))) return;
       const card = buildExportCard(draft);
       const json = JSON.stringify(card, null, 2);
       const filename = `${safeFilename(draft.card.data.name || draft.title)}.json`;
@@ -331,6 +386,8 @@ export function App() {
 
   return (
     <div className={sidebarCollapsed ? 'app-shell sidebar-collapsed' : 'app-shell'}>
+      {mvuPreview && <MvuChangePreview before={draft!} candidate={mvuPreview.next} refs={mvuPreview.refs}
+        onChange={refs => setMvuPreview({ ...mvuPreview, refs })} onApply={acceptMvuPreview} onCancel={() => { setMvuPreview(null); setMvuPreviewRevision(value => value + 1); }} />}
       <aside className="sidebar">
         <div className="brand">
           <BookOpen size={24} />
@@ -437,6 +494,9 @@ export function App() {
                 </button>
               </div>
             </header>
+            {mvuNotices.length > 0 && <details className="entry"><summary>{t('mvuUnresolved', { count: mvuNotices.length })}</summary>
+              {mvuNotices.map((ref, index) => <div key={index}><strong>{ref.location}</strong><pre>{ref.before}</pre></div>)}
+              <button onClick={() => { updateDraft(p => { p.settings.mvuReferenceNotices = []; }); setMvuNotices([]); }}>{t('mvuDismissReviewed')}</button></details>}
             {exportStatus && <div className="export-status">{exportStatus}</div>}
             {visibleError && (
               <ErrorBanner
@@ -480,7 +540,7 @@ export function App() {
             )}
             {tab === 'card' && <CardEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
             {tab === 'lorebook' && <LorebookEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
-            {tab === 'mvu' && <MvuEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
+            <div hidden={tab !== 'mvu'}><MvuEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} previewRevision={mvuPreviewRevision} onJsonPending={setMvuJsonPending} /></div>
             {tab === 'valueTracker' && <ValueTrackerEditor project={draft} updateDraft={updateDraft} startFieldAI={startFieldAI} />}
             {tab === 'tokens' && <TokenPanel project={draft} tokenData={countDraftBudget(draft)} updateDraft={updateDraft} />}
             {tab === 'review' && (
@@ -582,6 +642,7 @@ function parseCoverPrompt(response: string) {
 }
 
 function buildExportCard(project: CardProject): CharacterCardV2 {
+  validateProjectMvu(project);
   const card = structuredClone(project.card);
   card.spec = 'chara_card_v2';
   card.spec_version = card.spec_version || '2.0';
@@ -595,6 +656,53 @@ function buildExportCard(project: CardProject): CharacterCardV2 {
   }
   prepareMvuCardForExport(card);
   return card;
+}
+
+function validateProjectMvu(project: CardProject) {
+  // External MVU cards may use YAML. Only our managed entries promise JSON;
+  // pass imported entries through without normalizing their format or runtime.
+  for (const entry of project.lorebook.entries.filter(isManagedMvuInitialEntry)) {
+    const parsed = parseMvuVariablesForMigration(entry.content);
+    if (!parsed.value) throw new Error(`${entry.comment} (#${entry.id}): ${parsed.error}`);
+  }
+}
+
+function MvuChangePreview({ before, candidate, refs, onChange, onApply, onCancel }: {
+  before: CardProject; candidate: CardProject; refs: ReferenceChange[];
+  onChange: (refs: ReferenceChange[]) => void; onApply: () => void; onCancel: () => void;
+}) {
+  const { t } = useTranslation();
+  const dialogRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => previous?.focus();
+  }, []);
+  return <div className="mvu-preview-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="mvu-preview-title" className="mvu-preview stack" ref={dialogRef} tabIndex={-1}
+    onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); onCancel(); }
+      if (event.key === 'Tab') {
+        const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled)') ?? []);
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    }}>
+    <h2 id="mvu-preview-title">{t('mvuPreviewTitle')}</h2>
+    <p>{t('mvuPreviewHint')}</p>
+    <div className="mvu-diff"><div><strong>{t('mvuBefore')}</strong><pre>{before.lorebook.entries.find(isMvuInitialEntry)?.content ?? '{}'}</pre></div>
+      <div><strong>{t('mvuAfter')}</strong><pre>{candidate.lorebook.entries.find(isMvuInitialEntry)?.content ?? '{}'}</pre></div></div>
+    {refs.length === 0 && <p>{t('mvuNoReferences')}</p>}
+    {refs.map((ref, index) => <section className="entry" key={`${ref.location}:${index}`}>
+      <label className="checkline"><input type="checkbox" checked={ref.selected} disabled={ref.after === ref.before}
+        onChange={event => onChange(refs.map((item, i) => i === index ? { ...item, selected: event.target.checked } : item))} />
+        {ref.location} · {t(ref.certain ? 'mvuPathReference' : 'mvuPossibleReference')}</label>
+      <div className="mvu-diff"><pre>{ref.before}</pre><textarea aria-label={t('mvuSuggestedChange')} value={ref.after}
+        onChange={event => onChange(refs.map((item, i) => i === index ? { ...item, after: event.target.value, selected: event.target.value !== item.before } : item))} /></div>
+    </section>)}
+    <p className="hint">{t('mvuReferenceLimits')}</p>
+    <div className="actions"><button onClick={onCancel}>{t('mvuCancel')}</button><button className="primary" onClick={onApply}>{t('mvuApplySelected')}</button></div>
+  </section></div>;
 }
 
 function Tab(props: { id: string; label: string; icon: JSX.Element; active: string; onClick: (id: string) => void }) {
@@ -1050,10 +1158,14 @@ function MvuEditor({
   project,
   updateDraft,
   startFieldAI,
+  onJsonPending,
+  previewRevision,
 }: {
   project: CardProject;
   updateDraft: (updater: (project: CardProject) => void) => void;
   startFieldAI: (target: FieldTarget, value: unknown, mode: 'discuss' | 'revise') => void;
+  onJsonPending: (pending: boolean) => void;
+  previewRevision: number;
 }) {
   const { t } = useTranslation();
   const initialIndex = project.lorebook.entries.findIndex(isMvuInitialEntry);
@@ -1063,6 +1175,18 @@ function MvuEditor({
   const enabled = Boolean(initialEntry && ((initialEntry.extensions as any)?.st_card_writer?.active ?? rulesEntry?.enabled ?? initialEntry.enabled));
   const parsed = parseMvuVariablesForMigration(initialEntry?.content ?? '{}');
   const variables = parsed.value ? flattenMvuVariables(parsed.value) : [];
+  const [jsonInput, setJsonInput] = useState(initialEntry?.content ?? '{}');
+  const [jsonError, setJsonError] = useState('');
+  const jsonSource = useRef({ projectId: project.id, content: initialEntry?.content ?? '{}' });
+  useEffect(() => {
+    const content = initialEntry?.content ?? '{}';
+    const previous = jsonSource.current;
+    setJsonInput(input => previous.projectId !== project.id || input === previous.content ? content : input);
+    jsonSource.current = { projectId: project.id, content };
+    setJsonError('');
+  }, [project.id, initialEntry?.content]);
+  const jsonParsed = parseMvuVariablesForMigration(jsonInput);
+  useEffect(() => { onJsonPending(jsonInput !== (initialEntry?.content ?? '{}')); }, [jsonInput, initialEntry?.content, onJsonPending]);
 
   const updateEntry = (index: number, updater: (entry: LorebookEntry) => void) =>
     updateDraft((draft) => updater(draft.lorebook.entries[index]));
@@ -1113,10 +1237,9 @@ function MvuEditor({
   });
 
   const changeVariable = (oldPath: string, nextPath: string, type: string, rawValue: string) => {
-    if (!parsed.value || !nextPath.trim()) return;
-    const next = structuredClone(parsed.value);
-    deleteMvuPath(next, oldPath);
-    setMvuPath(next, nextPath.trim(), parseMvuValue(type, rawValue));
+    if (!parsed.value) return;
+    if (!nextPath) throw new Error(t('mvuInvalidPath'));
+    const next = renameMvuValue(parsed.value, oldPath, nextPath, parseMvuValue(type, rawValue));
     writeVariables(next);
   };
 
@@ -1171,7 +1294,7 @@ function MvuEditor({
                   <table className="variable-table">
                     <thead><tr><th>{t('variablePath')}</th><th>{t('variableType')}</th><th>{t('initialValue')}</th><th /></tr></thead>
                     <tbody>{variables.map((variable) => (
-                      <MvuVariableRow key={`${variable.path}:${variable.type}:${variable.editValue}`} variable={variable} onChange={changeVariable} onRemove={removeVariable} />
+                      <MvuVariableRow key={`${previewRevision}:${variable.path}:${variable.type}:${variable.editValue}`} variable={variable} onChange={changeVariable} onRemove={removeVariable} />
                     ))}</tbody>
                   </table>
                 </div>
@@ -1188,16 +1311,14 @@ function MvuEditor({
             </div>
             <p className="hint">{t('initialVariablesHint')}</p>
             {parsed.migrated && <p className="validation-error">{t('mvuMigrationDetected')}</p>}
-            <textarea className={parsed.error ? 'json-editor invalid' : 'json-editor'} rows={16} value={initialEntry.content} spellCheck={false} onChange={(event) => {
-              const content = event.target.value;
-              updateDraft((draft) => {
-                const entry = draft.lorebook.entries.find((candidate) => candidate.id === initialEntry.id && isMvuInitialEntry(candidate));
-                if (entry) entry.content = content;
-                const nextRules = draft.lorebook.entries.find(isMvuRulesEntry);
-                if (nextRules) nextRules.content = syncMvuTypeContract(nextRules.content, content);
-              });
-            }} />
-            {parsed.error ? <p className="validation-error">{parsed.error}</p> : <p className="validation-ok">{t('validVariableTree', { count: variables.length })}</p>}
+            <textarea aria-label={t('mvuJsonInput')} className={jsonParsed.error ? 'json-editor invalid' : 'json-editor'} rows={16} value={jsonInput} spellCheck={false} onChange={event => setJsonInput(event.target.value)} />
+            <button disabled={!jsonParsed.value} onClick={() => {
+              try { if (jsonParsed.value) { writeVariables(jsonParsed.value); setJsonInput(JSON.stringify(jsonParsed.value, null, 2)); } setJsonError(''); }
+              catch (error) { setJsonError(getErrorMessage(error)); }
+            }}>{t('mvuApplyJson')}</button>
+            <button onClick={() => setJsonInput(initialEntry.content)}>{t('mvuResetJson')}</button>
+            <p className="hint">{t('mvuUnsavedJson')}</p>
+            {(jsonParsed.error || jsonError) ? <p role="alert" className="validation-error">{jsonParsed.error || jsonError}</p> : <p className="validation-ok">{t('validVariableTree', { count: variables.length })}</p>}
           </details>
 
           {rulesEntry && (
@@ -1234,10 +1355,14 @@ function MvuVariableRow({
   const [path, setPath] = useState(variable.path);
   const [type, setType] = useState(variable.type);
   const [value, setValue] = useState(variable.editValue);
-  const commit = (nextType = type, nextValue = value) => onChange(variable.path, path, nextType, nextValue);
+  const [error, setError] = useState('');
+  const commit = (nextType = type, nextValue = value) => {
+    try { onChange(variable.path, path, nextType, nextValue); setError(''); }
+    catch (error) { setError(getErrorMessage(error)); }
+  };
   return (
     <tr>
-      <td><input aria-label={t('variablePath')} value={path} onChange={(event) => setPath(event.target.value)} onBlur={() => commit()} /></td>
+      <td><input aria-invalid={Boolean(error)} aria-label={t('variablePath')} value={path} onChange={(event) => setPath(event.target.value)} onBlur={() => commit()} />{error && <small role="alert" className="validation-error">{error}</small>}</td>
       <td>
         <select aria-label={t('variableType')} value={type} onChange={(event) => { const next = event.target.value; setType(next); commit(next); }}>
           <option value="number">{t('typeNumber')}</option>
@@ -1253,7 +1378,7 @@ function MvuVariableRow({
       ) : type === 'null' ? <code>null</code> : (
         <input aria-label={t('initialValue')} type={type === 'number' ? 'number' : 'text'} value={value} onChange={(event) => setValue(event.target.value)} onBlur={() => commit()} />
       )}</td>
-      <td><button className="danger icon-button" aria-label={t('deleteEntry')} onClick={() => onRemove(variable.path)}><Trash2 size={15} /></button></td>
+      <td><button className="danger icon-button" aria-label={t('deleteEntry')} onClick={() => { try { onRemove(variable.path); } catch (error) { setError(getErrorMessage(error)); } }}><Trash2 size={15} /></button></td>
     </tr>
   );
 }
@@ -1476,6 +1601,7 @@ function prepareMvuCardForExport(card: CharacterCardV2) {
   let rules = book.entries.find(isMvuRulesEntry);
   const active = Boolean((initial.extensions as any)?.st_card_writer?.active ?? rules?.enabled ?? initial.enabled);
   const parsedInitial = parseMvuVariablesForMigration(initial.content);
+  if (!parsedInitial.value) throw new Error(`${initial.comment}: ${parsedInitial.error}`);
   if (parsedInitial.value) initial.content = JSON.stringify(parsedInitial.value, null, 2);
   initial.comment = MVU_INITIAL_COMMENT;
   initial.enabled = false;
@@ -1512,6 +1638,7 @@ function parseMvuVariablesForMigration(content: string): { value?: Record<string
   try {
     const raw = JSON.parse(content);
     if (!raw || Array.isArray(raw) || typeof raw !== 'object') return { error: 'Initial variables must be a JSON object.' };
+    if (JSON.stringify(raw, (_key, value) => { if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Non-finite number.'); return value; }) === undefined) throw new Error('Invalid JSON.');
     const normalized = normalizeMvuInitialValue(raw) as Record<string, unknown>;
     return { value: normalized, migrated: JSON.stringify(raw) !== JSON.stringify(normalized) };
   } catch (error) {
@@ -1545,75 +1672,6 @@ function sanitizeMvuUpdateRules(content: string) {
   return content
     .replace(/(["'])operation\1\s*:/gi, '"op":')
     .replace(/\/stat_data\//g, '/');
-}
-
-function flattenMvuVariables(value: Record<string, unknown>) {
-  const rows: Array<{ path: string; type: string; preview: string; editValue: string }> = [];
-  const visit = (current: unknown, path: string) => {
-    if (current && typeof current === 'object' && !Array.isArray(current)) {
-      const entries = Object.entries(current as Record<string, unknown>);
-      if (entries.length === 0 && path) rows.push({ path, type: 'object', preview: '{}', editValue: '{}' });
-      entries.forEach(([key, child]) => visit(child, path ? `${path}.${key}` : key));
-      return;
-    }
-    const type = Array.isArray(current) ? 'array' : current === null ? 'null' : typeof current;
-    const serialized = JSON.stringify(current);
-    const editValue = type === 'string' ? String(current) : serialized ?? String(current);
-    rows.push({ path, type, editValue, preview: serialized && serialized.length > 80 ? `${serialized.slice(0, 77)}...` : serialized ?? String(current) });
-  };
-  visit(value, '');
-  return rows;
-}
-
-function parseMvuValue(type: string, rawValue: string): unknown {
-  if (type === 'number') return Number.isFinite(Number(rawValue)) ? Number(rawValue) : 0;
-  if (type === 'boolean') return rawValue === 'true';
-  if (type === 'null') return null;
-  if (type === 'array') {
-    try { const parsed = JSON.parse(rawValue); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
-  }
-  if (type === 'object') {
-    try { const parsed = JSON.parse(rawValue); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; }
-  }
-  return rawValue;
-}
-
-function mvuPathParts(path: string) {
-  return path.split('.').map((part) => part.trim()).filter(Boolean);
-}
-
-function setMvuPath(root: Record<string, unknown>, path: string, value: unknown) {
-  const parts = mvuPathParts(path);
-  if (!parts.length) return;
-  let current = root;
-  parts.slice(0, -1).forEach((part) => {
-    if (!current[part] || typeof current[part] !== 'object' || Array.isArray(current[part])) current[part] = {};
-    current = current[part] as Record<string, unknown>;
-  });
-  current[parts[parts.length - 1]] = value;
-}
-
-function deleteMvuPath(root: Record<string, unknown>, path: string) {
-  const parts = mvuPathParts(path);
-  const walk = (current: Record<string, unknown>, depth: number): boolean => {
-    const key = parts[depth];
-    if (!key) return false;
-    if (depth === parts.length - 1) delete current[key];
-    else if (current[key] && typeof current[key] === 'object' && !Array.isArray(current[key])) {
-      if (walk(current[key] as Record<string, unknown>, depth + 1)) delete current[key];
-    }
-    return Object.keys(current).length === 0;
-  };
-  walk(root, 0);
-}
-
-function hasMvuPath(root: Record<string, unknown>, path: string) {
-  let current: unknown = root;
-  for (const part of mvuPathParts(path)) {
-    if (!current || typeof current !== 'object' || !(part in current)) return false;
-    current = (current as Record<string, unknown>)[part];
-  }
-  return true;
 }
 
 function LoreEntry({
@@ -2292,7 +2350,18 @@ function applyFieldTarget(project: CardProject, target: FieldTarget, value: stri
     const entry = target.entryId === undefined
       ? project.lorebook.entries[target.index]
       : project.lorebook.entries.find((candidate) => candidate.id === target.entryId);
+    if (!entry) throw new Error('Target entry no longer exists.');
     if (entry) {
+      if (target.key === 'content' && isMvuInitialEntry(entry)) {
+        const parsed = parseMvuVariablesForMigration(clean);
+        if (!parsed.value) throw new Error(`${entry.comment}: ${parsed.error}`);
+      }
+      if (target.key === 'content' && isMvuRulesEntry(entry)) {
+        entry.content = buildMvuUpdatePrompt(extractMvuPolicyText(clean));
+        const initial = project.lorebook.entries.find(isMvuInitialEntry);
+        if (initial) entry.content = syncMvuTypeContract(entry.content, initial.content);
+        return;
+      }
       (entry as any)[target.key] = clean;
       if (target.key === 'content' && isMvuInitialEntry(entry)) {
         const rules = project.lorebook.entries.find(isMvuRulesEntry);

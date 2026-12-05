@@ -186,3 +186,17 @@ test/                Frontend behavior tests
 ## License
 
 Released under the [MIT License](./LICENSE). Copyright (c) 2026 STRockefeller.
+
+
+### MVU authoring and editing reliability
+
+MVU inspection includes initial variables, policies, lorebook text, and opening context, with explicit disclosure when context is truncated. Variable paths use JSON Pointer (`/character/trust`); escape `/` as `~1` and `~` as `~0` within keys. New paths also accept dotted notation.
+
+Invalid values and path collisions preserve existing data and show an error. The advanced JSON editor keeps a local draft: apply or restore it before export. Manual and AI structure changes open a preview of variable differences and affected references. Edit suggestions and choose which references to update together, or cancel the change. Unresolved references remain as project reminders that can be saved and acknowledged.
+
+Syntax and basic structure errors block export; semantic concerns remain advisory. Full Schema/Zod runtime validation is deferred, and reference scanning cannot guarantee complete analysis of prose or arbitrary EJS code.
+
+Authoring and change-propagation guidance was informed by [ai4rpg/tavern-cards MVU guides](https://github.com/ai4rpg/tavern-cards/tree/main/tavern-cards/references/mvu) and rewritten for this app's value tree and managed protocol. Its CLI and template assets were not transplanted.
+
+
+Chinese conversion protects regex trigger markers (such as `[重塑仙缘]`), code, HTML attributes and events, JavaScript, CSS, EJS, macros, URLs, and MVU initialization/update entries. Visible HTML prose can be converted; frontend and music assets in extensions stay unchanged to preserve runtime contracts. Cards damaged by earlier conversions should be reimported from the original or restored from a pre-conversion snapshot before converting again.

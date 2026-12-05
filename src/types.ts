@@ -16,6 +16,7 @@ export interface CardProject {
 }
 
 export interface ProjectSettings {
+  mvuReferenceNotices?: Array<{ location: string; before: string; after: string; certain: boolean; selected: boolean; key: string; entryId?: number; index?: number }>;
   cardType: 'character' | 'storyteller';
   storytellerUserRole: 'auto' | 'participant' | 'director';
   embedLorebook: boolean;

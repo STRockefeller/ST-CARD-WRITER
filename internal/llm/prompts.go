@@ -263,15 +263,36 @@ func formatTranslationContext(project model.Project) string {
 	return "\nTranslation context is very large, so this request includes the first safe batch only. Translate the included fields and explicitly tell the user that remaining lorebook entries need another pass.\n" + safeTruncateJSONText(text, limit)
 }
 
+func isMVUInitialMetadata(extensions map[string]any) bool {
+	metadata, ok := extensions["st_card_writer"].(map[string]any)
+	return ok && metadata["kind"] == "mvu_initial_variables"
+}
+
 func formatMVUContext(project model.Project) string {
 	entries := make([]translationLoreEntry, 0, len(project.Lorebook.Entries))
+	related := make([]translationLoreEntry, 0)
 	for _, entry := range project.Lorebook.Entries {
 		if strings.Contains(entry.Content, "getvar(") ||
 			strings.Contains(entry.Content, "setvar(") ||
 			strings.Contains(entry.Content, "stat_data") ||
 			strings.Contains(entry.Content, "<%") ||
-			strings.Contains(entry.Comment, "MVU") {
+			strings.Contains(strings.ToLower(entry.Comment), "mvu") ||
+			strings.Contains(strings.ToLower(entry.Comment), "[initvar]") ||
+			strings.Contains(strings.ToLower(entry.Comment), "[initialvariables]") ||
+			isMVUInitialMetadata(entry.Extensions) {
 			entries = append(entries, translationLoreEntry{
+				ID:            entry.ID,
+				Keys:          entry.Keys,
+				SecondaryKeys: entry.SecondaryKeys,
+				Comment:       entry.Comment,
+				Content:       entry.Content,
+				Enabled:       entry.Enabled,
+				Constant:      entry.Constant,
+				Selective:     entry.Selective,
+				Position:      entry.Position,
+			})
+		} else {
+			related = append(related, translationLoreEntry{
 				ID:            entry.ID,
 				Keys:          entry.Keys,
 				SecondaryKeys: entry.SecondaryKeys,
@@ -285,11 +306,16 @@ func formatMVUContext(project model.Project) string {
 		}
 	}
 	context := map[string]any{
-		"card_name":        project.Card.Data.Name,
-		"system_prompt":    project.Card.Data.SystemPrompt,
-		"creator_notes":    project.Card.Data.CreatorNotes,
-		"mvu_like_entries": entries,
-		"notice":           "Only MVU-like entries and related text are included. Preserve variable names, getvar/setvar calls, macros, and code delimiters.",
+		"card_name":                project.Card.Data.Name,
+		"description":              project.Card.Data.Description,
+		"scenario":                 project.Card.Data.Scenario,
+		"first_mes":                project.Card.Data.FirstMes,
+		"alternate_greetings":      project.Card.Data.AlternateGreetings,
+		"system_prompt":            project.Card.Data.SystemPrompt,
+		"creator_notes":            project.Card.Data.CreatorNotes,
+		"mvu_like_entries":         entries,
+		"related_lorebook_entries": related,
+		"notice":                   "MVU entries, ordinary lorebook text, and opening context are included for consistency inspection; extensions and scripts are omitted. Preserve variable names, getvar/setvar calls, macros, and code delimiters.",
 	}
 	raw, _ := json.MarshalIndent(context, "", "  ")
 	text := string(raw)
@@ -467,6 +493,9 @@ func templateInstruction(template string) string {
 		return strings.Join([]string{
 			"MODE: MVU/state-card inspection.",
 			"Find inconsistent variable names, vague update rules, translation-sensitive parameters, missing initial state, and unclear update timing.",
+			"Compare initial values with each opening and scenario. Distinguish an alternate starting situation from an actual contradiction; report unsupported assumptions as questions.",
+			"Check declared paths, value types, bounds, stages, dependencies, and obsolete references. For each finding provide severity, entry ID or card field, exact evidence, reason, and a focused suggested correction.",
+			"Separate definite syntax/structure errors from semantic concerns. Do not claim executable schema validation, runtime testing, or complete coverage of omitted entries.",
 			"Diagnose first; do not generate a full card immediately.",
 		}, "\n")
 	case "compress":
@@ -528,6 +557,11 @@ func projectCardWritingRules(settings model.ProjectSettings, template string, in
 	if includeMVU {
 		rules = append(rules,
 			"MVU AUTHORING RULES (this card has MVU enabled, or the selected mode explicitly targets MVU):",
+			// Inspired by ai4rpg/tavern-cards MVU guides; adapted to this application's value-tree format.
+			"- For each nontrivial variable policy state the event that triggers an update, when no update is needed, allowed magnitude, bounds or stages, and dependent variables. Do not invent thresholds absent from the user's design; flag missing decisions.",
+			"- Group equivalent update conditions without losing exact paths. Omit redundant explanations for self-explanatory variables, but keep non-obvious timing and constraints explicit.",
+			"- Distinguish stored state from derived or script-owned state. Respect existing read-only/hidden conventions; do not introduce prefix conventions without matching runtime support.",
+			"- On edits preserve unrelated variables and rules. Identify renamed/deleted paths and affected rule, opening, lorebook, or EJS references; never silently substitute a new gameplay meaning.",
 			"- Treat every leaf type in the [initvar] tree as authoritative. Explicitly state number, string, boolean, array, object, or null constraints and preserve them during updates.",
 			"- For MVU JSON Patch, replace must preserve the declared type; delta is valid only for numbers; insert is valid only for arrays or explicitly extensible objects; remove should be used only for optional data.",
 			"- Every JSON Patch object uses the property named op (never operation), plus path and value where applicable.",

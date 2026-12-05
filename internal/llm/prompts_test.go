@@ -335,3 +335,33 @@ func TestStorytellerNarrativePersonsRespectParticipation(t *testing.T) {
 		}
 	}
 }
+
+func TestMVUInspectionIncludesInitialAndOpeningContext(t *testing.T) {
+	project := model.NewProject("Inspection")
+	project.Card.Data.Description = "detective state"
+	project.Card.Data.Scenario = "archive scenario"
+	project.Card.Data.FirstMes = "opening trust ten"
+	project.Card.Data.AlternateGreetings = []string{"alternate trust twenty"}
+	project.Lorebook.Entries = []model.LorebookEntry{
+		{ID: 1, Comment: "[initvar] Initial Variables (keep disabled)", Content: `{"trust":10}`, Enabled: false},
+		{ID: 2, Comment: "[mvu_update] policies", Content: "trust increases after evidence"},
+		{ID: 3, Comment: "custom state", Content: `{"metadata_only":true}`, Extensions: map[string]any{"st_card_writer": map[string]any{"kind": "mvu_initial_variables"}}},
+		{ID: 4, Comment: "[InitialVariables]", Content: `{"legacy_state":1}`},
+		{ID: 5, Comment: "relationship stages", Content: "trusted ally means trust above forty"},
+	}
+	prompt := BuildPrompt(TemplateRequest{Template: "mvu", Locale: "en", Project: project})
+	for _, required := range []string{"trust", "metadata_only", "legacy_state", "opening trust ten", "alternate trust twenty", "archive scenario", "detective state", "exact evidence", "semantic concerns", "nontrivial variable policy", "trusted ally means trust above forty"} {
+		if !strings.Contains(prompt, required) {
+			t.Errorf("missing MVU context or rule %q", required)
+		}
+	}
+}
+
+func TestMVUInspectionDisclosesIncompleteCoverage(t *testing.T) {
+	project := model.NewProject("Large inspection")
+	project.Lorebook.Entries = []model.LorebookEntry{{ID: 1, Comment: "[initvar]", Content: strings.Repeat("x", 90000)}}
+	prompt := formatMVUContext(project)
+	if !strings.Contains(prompt, "another pass is needed") || !strings.Contains(prompt, "TRUNCATED_FOR_MODEL_LIMIT") {
+		t.Fatal("truncated inspection must disclose omitted content")
+	}
+}

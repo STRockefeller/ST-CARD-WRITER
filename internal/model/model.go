@@ -27,17 +27,18 @@ type ImageCrop struct {
 }
 
 type ProjectSettings struct {
-	CardType                  string `json:"cardType"`
-	StorytellerUserRole       string `json:"storytellerUserRole"`
-	EmbedLorebook             bool   `json:"embedLorebook"`
-	IncludeSystemPromptTokens bool   `json:"includeSystemPromptTokens"`
-	IncludePostHistoryTokens  bool   `json:"includePostHistoryTokens"`
-	PermanentBudget           int    `json:"permanentBudget"`
-	DynamicBudget             int    `json:"dynamicBudget"`
-	LorebookBudget            int    `json:"lorebookBudget"`
-	WritingStyle              string `json:"writingStyle"`
-	NarrativePerson           string `json:"narrativePerson"`
-	Worldview                 string `json:"worldview"`
+	MVUReferenceNotices       []map[string]any `json:"mvuReferenceNotices,omitempty"`
+	CardType                  string           `json:"cardType"`
+	StorytellerUserRole       string           `json:"storytellerUserRole"`
+	EmbedLorebook             bool             `json:"embedLorebook"`
+	IncludeSystemPromptTokens bool             `json:"includeSystemPromptTokens"`
+	IncludePostHistoryTokens  bool             `json:"includePostHistoryTokens"`
+	PermanentBudget           int              `json:"permanentBudget"`
+	DynamicBudget             int              `json:"dynamicBudget"`
+	LorebookBudget            int              `json:"lorebookBudget"`
+	WritingStyle              string           `json:"writingStyle"`
+	NarrativePerson           string           `json:"narrativePerson"`
+	Worldview                 string           `json:"worldview"`
 }
 
 // UnmarshalJSON supplies defaults for projects saved before card modes existed.
